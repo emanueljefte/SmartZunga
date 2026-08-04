@@ -22,6 +22,7 @@ CREATE TABLE `debt_payments` (
 CREATE TABLE `expenses` (
 	`id` text PRIMARY KEY NOT NULL,
 	`type` text NOT NULL,
+	`category` text NOT NULL,
 	`description` text NOT NULL,
 	`amount` real NOT NULL,
 	`created_at` integer DEFAULT (unixepoch()) NOT NULL,
@@ -48,6 +49,7 @@ CREATE TABLE `invoice_items` (
 	`product_name` text NOT NULL,
 	`quantity` real NOT NULL,
 	`unit_price` real NOT NULL,
+	`unit_cost` real DEFAULT 0 NOT NULL,
 	`subtotal` real NOT NULL,
 	FOREIGN KEY (`invoice_id`) REFERENCES `invoices`(`id`) ON UPDATE no action ON DELETE no action,
 	FOREIGN KEY (`product_id`) REFERENCES `products`(`id`) ON UPDATE no action ON DELETE no action
@@ -61,9 +63,54 @@ CREATE TABLE `invoices` (
 	`payment_status` text DEFAULT 'pago' NOT NULL,
 	`paid_amount` real DEFAULT 0 NOT NULL,
 	`total` real NOT NULL,
+	`total_cost` real DEFAULT 0 NOT NULL,
 	`created_at` integer DEFAULT (unixepoch()) NOT NULL,
 	`synced_at` integer,
 	FOREIGN KEY (`customer_id`) REFERENCES `customers`(`id`) ON UPDATE no action ON DELETE no action
+);
+--> statement-breakpoint
+CREATE TABLE `kixikila_contributions` (
+	`id` text PRIMARY KEY NOT NULL,
+	`round_id` text NOT NULL,
+	`member_id` text NOT NULL,
+	`paid` integer DEFAULT false NOT NULL,
+	`paid_at` integer,
+	FOREIGN KEY (`round_id`) REFERENCES `kixikila_rounds`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`member_id`) REFERENCES `kixikila_members`(`id`) ON UPDATE no action ON DELETE no action
+);
+--> statement-breakpoint
+CREATE TABLE `kixikila_groups` (
+	`id` text PRIMARY KEY NOT NULL,
+	`name` text NOT NULL,
+	`contribution_amount` real NOT NULL,
+	`frequency` text NOT NULL,
+	`start_date` integer NOT NULL,
+	`created_at` integer DEFAULT (unixepoch()) NOT NULL,
+	`deleted_at` integer,
+	`synced_at` integer
+);
+--> statement-breakpoint
+CREATE TABLE `kixikila_members` (
+	`id` text PRIMARY KEY NOT NULL,
+	`group_id` text NOT NULL,
+	`name` text NOT NULL,
+	`phone` text,
+	`turn_order` integer NOT NULL,
+	`is_me` integer DEFAULT false NOT NULL,
+	`created_at` integer DEFAULT (unixepoch()) NOT NULL,
+	FOREIGN KEY (`group_id`) REFERENCES `kixikila_groups`(`id`) ON UPDATE no action ON DELETE no action
+);
+--> statement-breakpoint
+CREATE TABLE `kixikila_rounds` (
+	`id` text PRIMARY KEY NOT NULL,
+	`group_id` text NOT NULL,
+	`round_number` integer NOT NULL,
+	`receiver_member_id` text NOT NULL,
+	`due_date` integer NOT NULL,
+	`status` text DEFAULT 'aberta' NOT NULL,
+	`created_at` integer DEFAULT (unixepoch()) NOT NULL,
+	FOREIGN KEY (`group_id`) REFERENCES `kixikila_groups`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`receiver_member_id`) REFERENCES `kixikila_members`(`id`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint
 CREATE TABLE `product_suppliers` (
@@ -80,11 +127,21 @@ CREATE TABLE `products` (
 	`name` text NOT NULL,
 	`unit` text DEFAULT 'unidade' NOT NULL,
 	`sale_price` real NOT NULL,
-	`cost_price` real,
+	`cost_price` real NOT NULL,
 	`photo_uri` text,
 	`created_at` integer DEFAULT (unixepoch()) NOT NULL,
 	`updated_at` integer DEFAULT (unixepoch()) NOT NULL,
 	`deleted_at` integer,
+	`synced_at` integer
+);
+--> statement-breakpoint
+CREATE TABLE `savings_transactions` (
+	`id` text PRIMARY KEY NOT NULL,
+	`type` text NOT NULL,
+	`amount` real NOT NULL,
+	`reason` text,
+	`auto` integer DEFAULT false NOT NULL,
+	`created_at` integer DEFAULT (unixepoch()) NOT NULL,
 	`synced_at` integer
 );
 --> statement-breakpoint

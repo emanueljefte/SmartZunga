@@ -7,7 +7,7 @@ type NewProduct = {
   name: string;
   unit: 'unidade' | 'kg' | 'litro' | 'pacote';
   salePrice: number;
-  costPrice?: number;
+  costPrice: number;
 };
 
 export class ProductRepository extends BaseRepository<typeof products> {

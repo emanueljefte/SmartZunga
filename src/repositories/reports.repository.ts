@@ -1,7 +1,7 @@
 // repositories/reports.repository.ts
 import { db } from '@/src/db/client';
 import { expenses, invoiceItems, invoices } from '@/src/db/schema/index';
-import { eq, gte, sql } from 'drizzle-orm';
+import { and, eq, gte, sql } from 'drizzle-orm';
 
 export type Period = 'hoje' | 'semana' | 'mes';
 
@@ -79,7 +79,8 @@ export async function getExpensesSummary(period: Period) {
   const [result] = await db
     .select({
       totalGastos: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.type} = 'gasto' THEN ${expenses.amount} ELSE 0 END), 0)`,
-      totalEntradas: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.type} = 'recompensa' THEN ${expenses.amount} ELSE 0 END), 0)`,
+      totalEntradas: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.type} = 'entrada' THEN ${expenses.amount} ELSE 0 END), 0)`,
+      totalRetiradas: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.type} = 'retirada_pessoal' THEN ${expenses.amount} ELSE 0 END), 0)`,
     })
     .from(expenses)
     .where(gte(expenses.createdAt, start));
@@ -87,6 +88,7 @@ export async function getExpensesSummary(period: Period) {
   return {
     totalGastos: result?.totalGastos ?? 0,
     totalEntradas: result?.totalEntradas ?? 0,
+    totalRetiradas: result?.totalRetiradas ?? 0,
   };
 }
 
@@ -103,8 +105,9 @@ export async function getCashReceived(period: Period) {
   return result?.total ?? 0;
 }
 
-// Lucro líquido agora é sobre dinheiro que entrou de verdade, não sobre
-// o que foi vendido (uma venda em caderneta não é lucro até ser paga).
+// Lucro líquido do NEGÓCIO continua a não contar retiradas — retirar
+// dinheiro para casa não é uma despesa operacional, é uma decisão pessoal
+// sobre o que já foi ganho.
 export async function getNetProfit(period: Period) {
   const [cashReceived, exp] = await Promise.all([getCashReceived(period), getExpensesSummary(period)]);
 
@@ -116,3 +119,29 @@ export async function getNetProfit(period: Period) {
   };
 }
 
+// NOVO — capital de giro: quanto dinheiro ainda está "dentro do negócio",
+// disponível para repor stock, versus o que já saiu para uso pessoal.
+export async function getWorkingCapital(period: Period) {
+  const profit = await getNetProfit(period);
+  const exp = await getExpensesSummary(period);
+
+  return {
+    ...profit,
+    totalRetiradas: exp.totalRetiradas,
+    workingCapital: profit.netProfit - exp.totalRetiradas,
+  };
+}
+
+export async function getExpensesByCategory(period: Period) {
+  const start = getPeriodStart(period);
+
+  return db
+    .select({
+      category: expenses.category,
+      total: sql<number>`SUM(${expenses.amount})`,
+    })
+    .from(expenses)
+    .where(and(eq(expenses.type, 'gasto'), gte(expenses.createdAt, start)))
+    .groupBy(expenses.category)
+    .orderBy(sql`SUM(${expenses.amount}) DESC`);
+}

@@ -23,6 +23,7 @@ export default function NovoProduto() {
   const [name, setName] = useState('');
   const [unit, setUnit] = useState<(typeof UNITS)[number]['value']>('unidade');
   const [salePrice, setSalePrice] = useState('');
+  const [costPrice, setCostPrice] = useState('');
   const [initialStock, setInitialStock] = useState('');
   const [saving, setSaving] = useState(false);
   // gera o id ANTES de guardar, para a foto já nascer associada ao id certo
@@ -30,7 +31,7 @@ export default function NovoProduto() {
   const [draftId] = useState(() => randomUUID());
   const [photoUri, setPhotoUri] = useState<string | null>(null);
 
-  const canSave = name.trim().length > 0 && Number(salePrice) > 0;
+  const canSave = name.trim().length > 0 && Number(salePrice) > 0 && Number(costPrice) > 0;
 
   async function handleSave() {
     if (!canSave || saving) return;
@@ -41,6 +42,7 @@ export default function NovoProduto() {
         name: name.trim(),
         unit,
         salePrice: Number(salePrice),
+        costPrice: Number(costPrice),
         photoUri,
       });
 
@@ -93,17 +95,31 @@ export default function NovoProduto() {
       <TextInput
         style={styles.input}
         placeholder="0"
-        placeholderTextColor="#8A8A8A"
+        placeholderTextColor={COLORS.textMuted}
         keyboardType="numeric"
         value={salePrice}
         onChangeText={setSalePrice}
       />
 
+        <Text style={styles.label}>Quanto pagaste por unidade (Kz)</Text>
+        <TextInput
+          style={styles.input}
+          placeholder='0'
+          placeholderTextColor={COLORS.textMuted}
+          keyboardType='numeric'
+          value={costPrice}
+          onChangeText={setCostPrice}
+        />
+        {Number(salePrice) > 0 && Number(costPrice) > 0 && (
+          <Text style={styles.marginHint}>
+            Lucro por unidade: {(Number(salePrice) - Number(costPrice)).toLocaleString('pt-AO')} Kz
+          </Text>
+        )}
       <Text style={styles.label}>Quantidade inicial (opcional)</Text>
       <TextInput
         style={styles.input}
         placeholder="0"
-        placeholderTextColor="#8A8A8A"
+        placeholderTextColor={COLORS.textMuted}
         keyboardType="numeric"
         value={initialStock}
         onChangeText={setInitialStock}
@@ -135,4 +151,5 @@ const styles = StyleSheet.create({
     paddingBottom: 40,
     gap: 6,
   },
+  marginHint: {color: COLORS.primary, fontSize: 13, fontWeight: '600', marginTop: -2, marginBottom: 4}
 });

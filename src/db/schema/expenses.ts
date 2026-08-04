@@ -3,7 +3,8 @@ import { integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 export const expenses = sqliteTable('expenses', {
   id: text('id').primaryKey(),
-  type: text('type', { enum: ['gasto', 'entrada'] }).notNull(),
+  type: text('type', { enum: ['gasto', 'entrada', 'retirada_pessoal'] }).notNull(),
+  category: text('category').notNull(),
   description: text('description').notNull(),
   amount: real('amount').notNull(),
 

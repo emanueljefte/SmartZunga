@@ -1,3 +1,4 @@
+import { ScreenHeader } from '@/src/components/ScreenHeader';
 import { COLORS } from '@/src/constants/colors';
 import { db } from '@/src/db/client';
 import { CustomerRepository } from '@/src/repositories/customer.repository';
@@ -34,6 +35,7 @@ export default function NovoClienteFornecedor() {
 
   return (
     <View style={styles.container}>
+      <ScreenHeader title='Registo Cliente/Fornecedor' />
       <View style={styles.typeRow}>
         <Pressable
           style={[styles.typeChip, type === 'cliente' && styles.typeChipActive]}
@@ -77,7 +79,7 @@ export default function NovoClienteFornecedor() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.background, padding: 20, paddingTop: 60, gap: 6 },
+  container: { flex: 1, backgroundColor: COLORS.background, padding: 20, gap: 6 },
   typeRow: { flexDirection: 'row', gap: 10, marginBottom: 8 },
   typeChip: { flex: 1, backgroundColor: COLORS.surface, borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
   typeChipActive: { backgroundColor: COLORS.primary },

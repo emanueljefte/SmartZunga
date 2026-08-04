@@ -2,7 +2,7 @@ import { COLORS } from '@/src/constants/colors';
 import { db } from '@/src/db/client';
 import { InvoiceRepository } from '@/src/repositories/invoice.repository';
 import { router, useFocusEffect } from 'expo-router';
-import { BarChart3, BookOpen, ChevronRight, Cloud, Settings, Users } from 'lucide-react-native';
+import { BarChart3, BookOpen, ChevronRight, Cloud, PiggyBank, Settings, Users } from 'lucide-react-native';
 import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -10,6 +10,8 @@ const invoiceRepo = new InvoiceRepository(db);
 
 const MENU_ITEMS = [
   { icon: Users, label: 'Clientes/Fornecedores', route: '/(tabs)/mais/clientes' },
+  { icon: PiggyBank, label: 'Poupança', route: '/(tabs)/mais/poupanca' },
+  { icon: Users, label: 'Kixikila', route: '/(tabs)/mais/kixikila' },
   { icon: BarChart3, label: 'Relatórios', route: '/(tabs)/mais/relatorios' },
   { icon: Cloud, label: 'Conta', route: '/(tabs)/mais/conta' },
   { icon: Settings, label: 'Definições', route: '/(tabs)/mais/definicoes' },

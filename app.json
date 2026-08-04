@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "ZungueiraControlo",
-    "slug": "ZungueiraControlo",
+    "name": "SmartZunga",
+    "slug": "SmartZunga",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "zungueiracontrolo",
+    "scheme": "smartzunga",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true

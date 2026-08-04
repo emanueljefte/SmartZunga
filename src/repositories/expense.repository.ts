@@ -2,7 +2,7 @@ import { expenses } from '@/src/db/schema/index';
 import { and, desc, gte, isNull } from 'drizzle-orm';
 import { BaseRepository } from './base.repository';
 
-type NewExpense = { type: 'gasto' | 'entrada'; description: string; amount: number };
+type NewExpense = { type: 'gasto' | 'entrada' | 'retirada_pessoal'; category: string; description: string; amount: number };
 
 export class ExpenseRepository extends BaseRepository<typeof expenses> {
   protected table = expenses;

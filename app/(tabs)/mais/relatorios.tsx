@@ -1,9 +1,11 @@
 import { ScreenHeader } from '@/src/components/ScreenHeader';
 import { COLORS } from '@/src/constants/colors';
+import { getCategoryIcon, getCategoryLabel } from '@/src/constants/expense-categories';
 import {
-  getNetProfit,
+  getExpensesByCategory,
   getSalesByDay,
   getTopProducts,
+  getWorkingCapital,
   type Period
 } from '@/src/repositories/reports.repository';
 import { useFocusEffect } from 'expo-router';
@@ -13,6 +15,8 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 type TopProduct = { productId: string; name: string; totalQuantity: number; totalRevenue: number };
 type DaySale = { day: string; total: number };
+type CategoryExpense = { category: string; total: number };
+
 
 const PERIODS: { value: Period; label: string }[] = [
   { value: 'hoje', label: 'Hoje' },
@@ -22,9 +26,10 @@ const PERIODS: { value: Period; label: string }[] = [
 
 export default function Relatorios() {
   const [period, setPeriod] = useState<Period>('semana');
-  const [summary, setSummary] = useState({ cashReceived: 0, totalGastos: 0, totalEntradas: 0, netProfit: 0 });
+  const [summary, setSummary] = useState({ cashReceived: 0, totalGastos: 0, totalEntradas: 0, netProfit: 0, workingCapital: 0, totalRetiradas: 0 });
   const [topProducts, setTopProducts] = useState<TopProduct[]>([]);
   const [salesByDay, setSalesByDay] = useState<DaySale[]>([]);
+  const [expensesByCategory, setExpensesByCategory] = useState<CategoryExpense[]>([]);
 
   useFocusEffect(
     useCallback(() => {
@@ -33,20 +38,22 @@ export default function Relatorios() {
   );
 
   async function load() {
-    const [s, top, days] = await Promise.all([
-      getNetProfit(period),
+    const [s, top, days, byCategory] = await Promise.all([
+      getWorkingCapital(period),
       getTopProducts(period),
       getSalesByDay(),
+      getExpensesByCategory(period)
     ]);
     setSummary(s);
     setTopProducts(top);
     setSalesByDay(days);
+    setExpensesByCategory(byCategory);
   }
 
   const maxDayTotal = Math.max(...salesByDay.map((d) => d.total), 1);
 
   return (
-    <ScrollView style={styles.container}contentContainerStyle={styles.content}>
+    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <ScreenHeader title='Relatórios' />
 
       <View style={styles.periodRow}>
@@ -64,35 +71,49 @@ export default function Relatorios() {
       </View>
 
       <View style={styles.summaryGrid}>
-  <View style={styles.summaryCard}>
-    <Text style={styles.summaryLabel}>Lucro líquido</Text>
-    <Text style={[styles.summaryValue, summary.netProfit < 0 && styles.summaryValueNegative]}>
-      {summary.netProfit.toLocaleString('pt-AO')} Kz
-    </Text>
-  </View>
+        <View style={styles.summaryCard}>
+          <Text style={styles.summaryLabel}>Lucro líquido</Text>
+          <Text style={[styles.summaryValue, summary.netProfit < 0 && styles.summaryValueNegative]}>
+            {summary.netProfit.toLocaleString('pt-AO')} Kz
+          </Text>
+        </View>
 
-  <View style={styles.summaryCardRow}>
-    <View style={styles.summaryCardHalf}>
-      <Text style={styles.summaryLabel}>Recebido</Text>
-      <Text style={styles.summaryValueSmall}>{summary.cashReceived.toLocaleString('pt-AO')} Kz</Text>
-    </View>
-    <View style={styles.summaryCardHalf}>
-      <Text style={styles.summaryLabel}>Gastos</Text>
-      <Text style={[styles.summaryValueSmall, styles.negativeText]}>
-        -{summary.totalGastos.toLocaleString('pt-AO')} Kz
-      </Text>
-    </View>
-  </View>
+        <View style={styles.summaryCardRow}>
+          <View style={styles.summaryCardHalf}>
+            <Text style={styles.summaryLabel}>Recebido</Text>
+            <Text style={styles.summaryValueSmall}>{summary.cashReceived.toLocaleString('pt-AO')} Kz</Text>
+          </View>
+          <View style={styles.summaryCardHalf}>
+            <Text style={styles.summaryLabel}>Gastos</Text>
+            <Text style={[styles.summaryValueSmall, styles.negativeText]}>
+              -{summary.totalGastos.toLocaleString('pt-AO')} Kz
+            </Text>
+          </View>
+        </View>
 
-  {summary.totalEntradas > 0 && (
-    <View style={styles.summaryCard}>
-      <Text style={styles.summaryLabel}>Recompensas</Text>
-      <Text style={[styles.summaryValueSmall, styles.positiveText]}>
-        +{summary.totalEntradas.toLocaleString('pt-AO')} Kz
-      </Text>
-    </View>
-  )}
-</View>
+        {summary.totalEntradas > 0 && (
+          <View style={styles.summaryCard}>
+            <Text style={styles.summaryLabel}>Recompensas</Text>
+            <Text style={[styles.summaryValueSmall, styles.positiveText]}>
+              +{summary.totalEntradas.toLocaleString('pt-AO')} Kz
+            </Text>
+          </View>
+        )}
+
+        <View style={styles.summaryCard}>
+          <Text style={styles.summaryLabel}>Capital de giro</Text>
+          <Text style={styles.summaryValue}>{summary.workingCapital.toLocaleString('pt-AO')} Kz</Text>
+        </View>
+
+        {summary.totalRetiradas > 0 && (
+          <View style={styles.summaryCardHalf}>
+            <Text style={styles.summaryLabel}>Levado p/ casa</Text>
+            <Text style={[styles.summaryValueSmall, styles.negativeText]}>
+              -{summary.totalRetiradas.toLocaleString('pt-AO')} Kz
+            </Text>
+          </View>
+        )}
+      </View>
 
       <View style={styles.chartSection}>
         <Text style={styles.sectionTitle}>Últimos 7 dias</Text>
@@ -129,6 +150,24 @@ export default function Relatorios() {
           ))
         )}
       </View>
+
+      {expensesByCategory.length > 0 && (
+        <View style={styles.topSection}>
+          <Text style={styles.sectionTitle}>Gastos por categoria</Text>
+          {expensesByCategory.map((item) => {
+            const Icon = getCategoryIcon('gasto', item.category);
+            return (
+              <View key={item.category} style={styles.topRow}>
+                <Icon color={COLORS.danger} size={16} />
+                <Text style={[styles.topName, { flex: 1, marginLeft: 10 }]}>
+                  {getCategoryLabel('gasto', item.category)}
+                </Text>
+                <Text style={styles.topRevenue}>{item.total.toLocaleString('pt-AO')} Kz</Text>
+              </View>
+            );
+          })}
+        </View>
+      )}
     </ScrollView>
   );
 }
@@ -165,6 +204,6 @@ const styles = StyleSheet.create({
   topMeta: { color: '#8A8A8A', fontSize: 12, marginTop: 2 },
   topRevenue: { color: COLORS.primary, fontSize: 14, fontWeight: '700' },
   summaryValueNegative: { color: COLORS.primary },
-negativeText: { color: COLORS.primary },
-positiveText: { color: COLORS.primary },
+  negativeText: { color: COLORS.primary },
+  positiveText: { color: COLORS.primary },
 });

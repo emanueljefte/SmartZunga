@@ -6,8 +6,9 @@ export const products = sqliteTable('products', {
     name: text('name').notNull(),
     unit: text('unit', { enum: ['unidade', 'kg', 'litro', 'pacote'] }).notNull().default('unidade'),
     salePrice: real('sale_price').notNull(),
-    costPrice: real('cost_price'),
+    costPrice: real('cost_price').notNull(),
     photoUri: text('photo_uri'),
+    
     createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
     deletedAt: integer('deleted_at', { mode: 'timestamp' }),

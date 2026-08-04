@@ -69,8 +69,10 @@ export default function Estoque() {
                   <Package color={COLORS.textMuted} size={20} />
                 </View>
               )}
+              <View style={styles.columnInfo}>
               <Text style={styles.rowName}>{item.name}</Text>
               <Text style={styles.rowPrice}>{item.salePrice.toLocaleString('pt-AO')} Kz</Text>
+              </View>
             </Pressable>
 
             <View style={styles.rowRight}>
@@ -135,7 +137,8 @@ const styles = StyleSheet.create({
   rowPrice: { color: '#8A8A8A', fontSize: 13, marginTop: 2 },
   rowStock: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
   rowStockLow: { color: COLORS.danger },
-  rowInfo: { flex: 1 },
+  rowInfo: { flex: 1, flexDirection: 'row' },
+  columnInfo: { justifyContent: 'center' },
   rowRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   callIconBtn: { width: 30, height: 30, borderRadius: 15, backgroundColor: COLORS.background, alignItems: 'center', justifyContent: 'center' },
   thumb: { width: 44, height: 44, borderRadius: 10, marginRight: 12 },

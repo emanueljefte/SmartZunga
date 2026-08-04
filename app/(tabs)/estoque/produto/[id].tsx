@@ -91,7 +91,7 @@ async function handleUnlinkSupplier(supplierId: string) {
       <ScreenHeader title={`Estoque de ${product.name}`} onEdit={() => setModalType('ajuste')} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
   <View style={styles.stockHeader}>
-    <Text style={styles.stock}>{stock} {product.unit}</Text>
+    <Text style={styles.stock}>{stock} {stock > 1 && product.unit !== 'kg' ? `${product.unit}s` : product.unit}</Text>
     <Text style={styles.stockLabel}>em estoque</Text>
   </View>
 

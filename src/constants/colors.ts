@@ -1,4 +1,3 @@
-// constants/colors.ts
 export const COLORS = {
   primary: '#1F9D55',      // verde — ações positivas, dinheiro, confirmar
   primaryDark: '#167A44',

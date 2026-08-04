@@ -47,3 +47,10 @@ export async function setLowStockThreshold(value: number): Promise<void> {
     .values({ key: LOW_STOCK_KEY, value: String(value) })
     .onConflictDoUpdate({ target: settings.key, set: { value: String(value) } });
 }
+
+export async function setSettingValue(key: string, value: string): Promise<void> {
+  await db
+    .insert(settings)
+    .values({ key, value })
+    .onConflictDoUpdate({ target: settings.key, set: { value } });
+}
