@@ -1,142 +1,315 @@
-import { ScreenHeader } from '@/src/components/ScreenHeader';
-import { COLORS } from '@/src/constants/colors';
-import { getCategoriesForType } from '@/src/constants/expense-categories';
+import { DismissKeyboardView } from '@/src/components/DismissKeyboardView';
+import { CATEGORIES_BY_TYPE, ExpenseType, TYPE_LABELS } from '@/src/constants/expense-categories';
+import { theme } from '@/src/constants/theme';
 import { db } from '@/src/db/client';
 import { ExpenseRepository } from '@/src/repositories/expense.repository';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ArrowLeft,
+  Check
+} from 'lucide-react-native';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 
 const expenseRepo = new ExpenseRepository(db);
 
 export default function NovoGasto() {
-  const { type: initialType } = useLocalSearchParams<{ type?: 'gasto' | 'retirada_pessoal' }>();
-  const [type, setType] = useState<'gasto' | 'entrada' | 'retirada_pessoal'>(initialType ?? 'gasto');
-  const [category, setCategory] = useState<string | null>(null);
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
   const [saving, setSaving] = useState(false);
+  const { type: initialType, category: initialCategory } = useLocalSearchParams<{
+    type?: ExpenseType;
+    category?: string;
+  }>();
+  const [type, setType] = useState<ExpenseType>(initialType ?? 'gasto');
+  const [category, setCategory] = useState<string | null>(initialCategory ?? null);
+  const categories = CATEGORIES_BY_TYPE[type] || [];
 
-  const categories = getCategoriesForType(type);
+  const canSave = category !== null && Number(amount) > 0;
 
+  const isFirstRender = useRef(true);
   useEffect(() => {
+    if (isFirstRender.current) {
+      isFirstRender.current = false;
+      return;
+    }
     setCategory(null);
   }, [type]);
 
-  const canSave = category !== null && Number(amount) > 0;
 
   async function handleSave() {
     if (!canSave || saving) return;
     setSaving(true);
 
     try {
-      await expenseRepo.create({ type, category: category!, description: description.trim(), amount: Number(amount) });
+      await expenseRepo.create({
+        type,
+        category: category!,
+        description: description.trim(),
+        amount: Number(amount),
+      });
       router.back();
     } catch {
-      Alert.alert('Erro', 'Não foi possível guardar.');
+      Alert.alert('Erro', 'Não foi possível guardar o registo.');
       setSaving(false);
     }
   }
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
-    >
-      <ScreenHeader title="Novo registo" />
-
-      <ScrollView
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
+    <DismissKeyboardView>
+      <KeyboardAvoidingView
+        style={styles.container}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <View style={styles.typeRow}>
-          <Pressable style={[styles.typeChip, type === 'gasto' && styles.typeChipActiveGasto]} onPress={() => setType('gasto')}>
-            <Text style={[styles.typeChipText, type === 'gasto' && styles.typeChipTextActive]}>Gasto negócio</Text>
+        {/* 1. Header do Ecrã */}
+        <View style={styles.header}>
+          <Pressable style={styles.backBtn} onPress={() => router.back()} hitSlop={12}>
+            <ArrowLeft size={22} color={theme.colors.onBackground} />
           </Pressable>
-          <Pressable style={[styles.typeChip, type === 'retirada_pessoal' && styles.typeChipActiveRetirada]} onPress={() => setType('retirada_pessoal')}>
-            <Text style={[styles.typeChipText, type === 'retirada_pessoal' && styles.typeChipTextActive]}>Para casa</Text>
-          </Pressable>
-          <Pressable style={[styles.typeChip, type === 'entrada' && styles.typeChipActiveRecompensa]} onPress={() => setType('entrada')}>
-            <Text style={[styles.typeChipText, type === 'entrada' && styles.typeChipTextActive]}>Entrada</Text>
-          </Pressable>
+          <Text style={styles.headerTitle}>Novo Registo</Text>
+          <View style={{ width: 40 }} />
         </View>
 
-        <Text style={styles.label}>Categoria</Text>
-        <View style={styles.categoryGrid}>
-          {categories.map((cat) => {
-            const Icon = cat.icon;
-            const selected = category === cat.key;
-            return (
-              <Pressable
-                key={cat.key}
-                style={[styles.categoryTile, selected && styles.categoryTileActive]}
-                onPress={() => setCategory(cat.key)}
-              >
-                <Icon color={selected ? '#FFFFFF' : COLORS.textMuted} size={22} />
-                <Text style={[styles.categoryLabel, selected && styles.categoryLabelActive]}>{cat.label}</Text>
+        <ScrollView
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          {/* 2. Selector de Tipo de Movimento */}
+          <Text style={styles.label}>Tipo de Movimento</Text>
+          <View style={styles.typeRow}>
+            {(['gasto', 'retirada_pessoal', 'extra'] as ExpenseType[]).map((t) => (
+              <Pressable key={t} style={[styles.typeChip, type === t && styles.typeChipActive]} onPress={() => setType(t)}>
+                <Text style={[styles.typeChipText, type === t && styles.typeChipTextActive]}>{TYPE_LABELS[t]}</Text>
               </Pressable>
-            );
-          })}
+            ))}
+          </View>
+
+          {/* 3. Grid de Categorias Visuais Alinhadas */}
+          <Text style={styles.label}>Categoria</Text>
+          <View style={styles.categoryGrid}>
+            {categories.map((cat) => {
+              const Icon = cat.icon;
+              const isSelected = category === cat.key;
+              return (
+                <Pressable
+                  key={cat.key}
+                  style={[styles.categoryTile, isSelected && styles.categoryTileActive]}
+                  onPress={() => setCategory(cat.key)}
+                >
+                  <View style={[styles.iconCircle, isSelected && styles.iconCircleActive]}>
+                    <Icon
+                      color={isSelected ? theme.colors.onPrimary : theme.colors.primary}
+                      size={22}
+                    />
+                  </View>
+                  <Text style={[styles.categoryLabel, isSelected && styles.categoryLabelActive]}>
+                    {cat.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {/* 4. Campo de Valor */}
+          <View style={styles.inputGroup}>
+            <Text style={styles.label}>Valor (Kz)</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="0"
+              placeholderTextColor={theme.colors.outline}
+              keyboardType="numeric"
+              value={amount}
+              onChangeText={setAmount}
+            />
+          </View>
+
+          {/* 5. Campo de Detalhes Opcionais */}
+          <View style={styles.inputGroup}>
+            <Text style={styles.label}>Detalhes (opcional)</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Ex: Táxi para o mercado do Rangel"
+              placeholderTextColor={theme.colors.outline}
+              value={description}
+              onChangeText={setDescription}
+            />
+          </View>
+        </ScrollView>
+
+        {/* 6. Botão Flutuante/Fixo de Guardar (Fat-Finger - 56px) */}
+        <View style={styles.footer}>
+          <Pressable
+            style={[styles.saveBtn, !canSave && styles.saveBtnDisabled]}
+            onPress={handleSave}
+            disabled={!canSave || saving}
+          >
+            <Text style={styles.saveBtnText}>{saving ? 'A guardar...' : 'Guardar Registo'}</Text>
+            {canSave && !saving && <Check size={20} color={theme.colors.onPrimary} />}
+          </Pressable>
         </View>
-
-        <Text style={styles.label}>Valor (Kz)</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="0"
-          placeholderTextColor={COLORS.textMuted}
-          keyboardType="numeric"
-          value={amount}
-          onChangeText={setAmount}
-        />
-
-        <Text style={styles.label}>Detalhe (opcional)</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="Ex: candongueiro até ao mercado"
-          placeholderTextColor={COLORS.textMuted}
-          value={description}
-          onChangeText={setDescription}
-        />
-
-        <Pressable style={[styles.saveBtn, !canSave && styles.saveBtnDisabled]} onPress={handleSave} disabled={!canSave || saving}>
-          <Text style={styles.saveBtnText}>{saving ? 'A guardar...' : 'Guardar'}</Text>
-        </Pressable>
-      </ScrollView>
-    </KeyboardAvoidingView>
+      </KeyboardAvoidingView>
+    </DismissKeyboardView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.background },
-  content: { padding: 20, paddingTop: 4, paddingBottom: 40, gap: 6 },
-  typeRow: { flexDirection: 'row', gap: 10, marginBottom: 8 },
-  typeChip: { flex: 1, backgroundColor: COLORS.surface, borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
-  typeChipActiveGasto: { backgroundColor: COLORS.danger },
-  typeChipActiveRecompensa: { backgroundColor: COLORS.primary },
-  typeChipText: { color: '#8A8A8A', fontSize: 14, fontWeight: '600' },
-  typeChipTextActive: { color: '#FFFFFF' },
-  label: { color: '#8A8A8A', fontSize: 13, marginTop: 14, marginBottom: 6 },
-  inputWithMic: { flexDirection: 'row', gap: 10, alignItems: 'center' },
-  input: { backgroundColor: COLORS.surface, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 14, fontSize: 16, color: '#FFFFFF' },
-  saveBtn: { backgroundColor: COLORS.primary, borderRadius: 12, paddingVertical: 16, alignItems: 'center', marginTop: 28 },
-  saveBtnDisabled: { backgroundColor: COLORS.surface },
-  saveBtnText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
-  inputFlex: { flex: 1 },
-  typeChipActiveRetirada: { backgroundColor: COLORS.accent },
-  categoryGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  categoryTile: {
-    width: '30%',
-    aspectRatio: 1,
-    backgroundColor: COLORS.surface,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    padding: 8,
+  container: {
+    flex: 1,
+    backgroundColor: theme.colors.background,
   },
-  categoryTileActive: { backgroundColor: COLORS.primary },
-  categoryLabel: { color: COLORS.textMuted, fontSize: 11, fontWeight: '600', textAlign: 'center' },
-  categoryLabelActive: { color: '#FFFFFF' },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: theme.spacing.marginMobile,
+    paddingTop: theme.spacing.stackLg,
+    paddingBottom: theme.spacing.stackMd,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.surfaceContainer,
+  },
+  backBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: theme.rounded.full,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  headerTitle: {
+    ...theme.typography.headlineMd,
+    color: theme.colors.onBackground,
+  },
+  content: {
+    paddingHorizontal: theme.spacing.marginMobile,
+    paddingTop: theme.spacing.stackLg,
+    paddingBottom: 120,
+  },
+  label: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onBackground,
+    marginBottom: theme.spacing.stackSm,
+  },
+  typeRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 8,
+  },
+  typeChip: {
+    flex: 1,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  typeChipActiveGasto: {
+    backgroundColor: theme.colors.primary,
+    borderColor: theme.colors.primary,
+  },
+  typeChipActiveRetirada: {
+    backgroundColor: theme.colors.tertiary,
+    borderColor: theme.colors.tertiary,
+  },
+
+  typeChipActive: {
+    backgroundColor: theme.colors.primary,
+  },
+  typeChipText: {
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  typeChipTextActive: {
+    color: theme.colors.onPrimary,
+  },
+  categoryGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: theme.spacing.gutter,
+    marginBottom: theme.spacing.stackLg,
+  },
+  categoryTile: {
+    width: '47.5%',
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    borderRadius: theme.rounded.lg,
+    padding: theme.spacing.stackMd,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  categoryTileActive: {
+    borderColor: theme.colors.primary,
+    backgroundColor: '#FFF8F5',
+  },
+  iconCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: theme.rounded.full,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: theme.spacing.stackSm,
+  },
+  iconCircleActive: {
+    backgroundColor: theme.colors.primary,
+  },
+  categoryLabel: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 13,
+    textAlign: 'center',
+  },
+  categoryLabelActive: {
+    color: theme.colors.primary,
+  },
+  inputGroup: {
+    marginBottom: theme.spacing.stackLg,
+  },
+  input: {
+    ...theme.typography.bodyLg,
+    color: theme.colors.onBackground,
+    backgroundColor: theme.colors.surfaceContainer,
+    borderRadius: theme.rounded.default,
+    paddingHorizontal: theme.spacing.stackMd,
+    height: 52,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  footer: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    paddingHorizontal: theme.spacing.marginMobile,
+    paddingVertical: theme.spacing.stackMd,
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.outlineVariant,
+  },
+  saveBtn: {
+    height: 56, // Fat-Finger Friendly
+    backgroundColor: theme.colors.primary,
+    borderRadius: theme.rounded.full,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: theme.spacing.stackSm,
+  },
+  saveBtnDisabled: {
+    backgroundColor: theme.colors.surfaceContainerHigh,
+  },
+  saveBtnText: {
+    ...theme.typography.mobileAction,
+    color: theme.colors.onPrimary,
+  },
 });

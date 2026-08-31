@@ -1,18 +1,47 @@
-import { ScreenHeader } from '@/src/components/ScreenHeader';
-import { COLORS } from '@/src/constants/colors';
+import { DismissKeyboardView } from '@/src/components/DismissKeyboardView';
+import { theme } from '@/src/constants/theme'; // Ajuste a importação conforme a estrutura do projeto
 import { db } from '@/src/db/client';
 import { CustomerRepository } from '@/src/repositories/customer.repository';
 import { InvoiceRepository } from '@/src/repositories/invoice.repository';
-import { useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { Phone } from 'lucide-react-native';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import {
+  AlertCircle,
+  ArrowLeft,
+  CheckCircle,
+  ChevronRight,
+  MessageCircle,
+  Phone,
+  Receipt,
+} from 'lucide-react-native';
 import { useCallback, useState } from 'react';
-import { FlatList, Linking, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  FlatList, KeyboardAvoidingView, Linking,
+  Modal, Platform, Pressable,
+  Share,
+  StyleSheet,
+  Text,
+  TextInput,
+  View
+} from 'react-native';
 
 const invoiceRepo = new InvoiceRepository(db);
 const customerRepo = new CustomerRepository(db);
 
-type Debt = { id: string; number: number; total: number; paidAmount: number; paymentStatus: string; createdAt: Date };
-type Customer = { id: string; name: string; phone: string | null };
+type Debt = {
+  id: string;
+  number: number;
+  total: number;
+  paidAmount: number;
+  paymentStatus: string;
+  createdAt: Date;
+};
+
+type Customer = {
+  id: string;
+  name: string;
+  phone: string | null;
+};
 
 export default function CadernetaCliente() {
   const { customerId } = useLocalSearchParams<{ customerId: string }>();
@@ -20,6 +49,7 @@ export default function CadernetaCliente() {
   const [debts, setDebts] = useState<Debt[]>([]);
   const [payingInvoice, setPayingInvoice] = useState<Debt | null>(null);
   const [amount, setAmount] = useState('');
+  const [loading, setLoading] = useState(true);
 
   useFocusEffect(
     useCallback(() => {
@@ -28,12 +58,14 @@ export default function CadernetaCliente() {
   );
 
   async function load() {
+    setLoading(true);
     const [c, d] = await Promise.all([
       customerRepo.findById(customerId),
       invoiceRepo.getDebtsForCustomer(customerId),
     ]);
     setCustomer(c);
     setDebts(d);
+    setLoading(false); // Simulação para renderização
   }
 
   async function confirmPayment() {
@@ -46,103 +78,512 @@ export default function CadernetaCliente() {
     load();
   }
 
-  if (!customer) return null;
+  // Preenche o valor total no modal com um único toque
+  function handleFillFullAmount() {
+    if (!payingInvoice) return;
+    const remaining = payingInvoice.total - payingInvoice.paidAmount;
+    setAmount(remaining.toString());
+  }
+
+  // Enviar lembrete amigável via WhatsApp/Texto
+  async function handleSendReminder() {
+    if (!customer) return;
+    const totalOwed = debts.reduce((sum, d) => sum + (d.total - d.paidAmount), 0);
+    const message = `Olá ${customer.name}, esperemos que esteja tudo bem! Passando para lembrar sobre o saldo pendente de Kz ${totalOwed.toLocaleString(
+      'pt-AO'
+    )} na caderneta. Qualquer dúvida estamos à disposição!`;
+
+    await Share.share({ message });
+  }
+
+  if (loading || !customer) {
+    return (
+      <View style={styles.centered}>
+        <ActivityIndicator size="large" color={theme.colors.primary} />
+      </View>
+    );
+  }
 
   const totalOwed = debts.reduce((sum, d) => sum + (d.total - d.paidAmount), 0);
+  const totalOriginal = debts.reduce((sum, d) => sum + d.total, 0);
+  const totalAlreadyPaid = totalOriginal - totalOwed;
+  const progressPercent = totalOriginal > 0 ? (totalAlreadyPaid / totalOriginal) * 100 : 0;
 
   return (
     <View style={styles.container}>
-      <ScreenHeader title={customer.name} />
-
-      <View style={styles.summaryCard}>
-        <Text style={styles.summaryLabel}>Deve no total</Text>
-        <Text style={styles.summaryValue}>{totalOwed.toLocaleString('pt-AO')} Kz</Text>
-
-        {customer.phone && (
-          <Pressable style={styles.callBtn} onPress={() => Linking.openURL(`tel:${customer.phone}`)}>
-            <Phone color="#FFFFFF" size={16} />
-            <Text style={styles.callBtnText}>Ligar</Text>
-          </Pressable>
-        )}
+      {/* 1. Topo com Voltar e Ações do Cliente */}
+      <View style={styles.header}>
+        <Pressable style={styles.backBtn} onPress={() => router.back()} hitSlop={12}>
+          <ArrowLeft size={22} color={theme.colors.onBackground} />
+        </Pressable>
+        <Text style={styles.headerTitle} numberOfLines={1}>
+          {customer.name}
+        </Text>
+        <View style={{ width: 40 }} />
       </View>
 
       <FlatList
+        keyboardShouldPersistTaps="handled"
         data={debts}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={styles.listContent}
+        showsVerticalScrollIndicator={false}
+        ListHeaderComponent={
+          <>
+            {/* 2. Card de Resumo Financeiro do Cliente */}
+            <View style={styles.summaryCard}>
+              <Text style={styles.summaryLabel}>Total Devido</Text>
+              <Text style={styles.summaryValue}>
+                Kz {totalOwed.toLocaleString('pt-AO')}
+              </Text>
+
+              {/* Barra Visual de Amortização */}
+              {totalOriginal > 0 && (
+                <View style={styles.progressContainer}>
+                  <View style={styles.progressBarTrack}>
+                    <View style={[styles.progressBarFill, { width: `${progressPercent}%` }]} />
+                  </View>
+                  <Text style={styles.progressText}>
+                    {totalAlreadyPaid.toLocaleString('pt-AO')} Kz já pagos de{' '}
+                    {totalOriginal.toLocaleString('pt-AO')} Kz
+                  </Text>
+                </View>
+              )}
+
+              {/* Botões Rápida Chamada e Lembrete */}
+              <View style={styles.contactActions}>
+                {customer.phone && (
+                  <Pressable
+                    style={styles.callBtn}
+                    onPress={() => Linking.openURL(`tel:${customer.phone}`)}
+                  >
+                    <Phone color={theme.colors.onPrimary} size={16} />
+                    <Text style={styles.callBtnText}>Ligar</Text>
+                  </Pressable>
+                )}
+
+                <Pressable style={styles.reminderBtn} onPress={handleSendReminder}>
+                  <MessageCircle color={theme.colors.primary} size={16} />
+                  <Text style={styles.reminderBtnText}>Enviar Lembrete</Text>
+                </Pressable>
+              </View>
+            </View>
+
+            <Text style={styles.sectionTitle}>Faturas Pendentes</Text>
+          </>
+        }
+        ListEmptyComponent={
+          <View style={styles.empty}>
+            <View style={styles.emptyIconCircle}>
+              <CheckCircle color="#2e7d32" size={36} />
+            </View>
+            <Text style={styles.emptyTitle}>Conta 100% Liquidada!</Text>
+            <Text style={styles.emptySubtext}>
+              Este cliente não possui nenhuma fatura pendente na caderneta.
+            </Text>
+          </View>
+        }
         renderItem={({ item }) => {
           const remaining = item.total - item.paidAmount;
+          const isPartial = item.paidAmount > 0;
+
           return (
-            <View style={styles.row}>
-              <View style={styles.rowInfo}>
-                <Text style={styles.rowNumber}>Fatura #{item.number}</Text>
-                <Text style={styles.rowMeta}>
-                  {item.paidAmount > 0
-                    ? `${item.paidAmount.toLocaleString('pt-AO')} de ${item.total.toLocaleString('pt-AO')} Kz pagos`
-                    : `${item.total.toLocaleString('pt-AO')} Kz`}
-                </Text>
+            <View style={styles.invoiceCard}>
+              <View style={styles.invoiceHeader}>
+                <Pressable
+                  style={styles.invoiceInfo}
+                  onPress={() => router.push(`/(tabs)/faturas/${item.id}`)}
+                >
+                  <Receipt size={20} color={theme.colors.primary} />
+                  <View>
+                    <Text style={styles.invoiceNumber}>Fatura #{item.number}</Text>
+                    <Text style={styles.invoiceDate}>
+                      {new Date(item.createdAt).toLocaleDateString('pt-AO', {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                      })}
+                    </Text>
+                  </View>
+                </Pressable>
+
+                <ChevronRight size={18} color={theme.colors.outline} />
               </View>
+
+              {/* Detalhes de Pagamento Parcial */}
+              <View style={styles.invoiceDetails}>
+                <View>
+                  <Text style={styles.detailLabel}>Falta Pagar</Text>
+                  <Text style={styles.detailValue}>
+                    Kz {remaining.toLocaleString('pt-AO')}
+                  </Text>
+                </View>
+
+                {isPartial && (
+                  <View style={styles.partialBadge}>
+                    <AlertCircle size={12} color={theme.colors.tertiary} />
+                    <Text style={styles.partialBadgeText}>
+                      Pago {item.paidAmount.toLocaleString('pt-AO')} Kz
+                    </Text>
+                  </View>
+                )}
+              </View>
+
+              {/* Botão de Amortização/Recebimento */}
               <Pressable style={styles.payBtn} onPress={() => setPayingInvoice(item)}>
-                <Text style={styles.payBtnText}>Receber {remaining.toLocaleString('pt-AO')} Kz</Text>
+                <Text style={styles.payBtnText}>
+                  Receber {remaining.toLocaleString('pt-AO')} Kz
+                </Text>
               </Pressable>
             </View>
           );
         }}
       />
 
+      {/* 3. Modal para Registar Abatimento/Pagamento */}
       <Modal visible={!!payingInvoice} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalBox}>
-            <Text style={styles.modalTitle}>Registar pagamento</Text>
-            <Text style={styles.modalSubtitle}>
-              Fatura #{payingInvoice?.number} — falta {((payingInvoice?.total ?? 0) - (payingInvoice?.paidAmount ?? 0)).toLocaleString('pt-AO')} Kz
-            </Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="Valor recebido"
-              placeholderTextColor={COLORS.textMuted}
-              keyboardType="numeric"
-              value={amount}
-              onChangeText={setAmount}
-              autoFocus
-            />
-            <View style={styles.modalActions}>
-              <Pressable style={styles.modalCancel} onPress={() => { setPayingInvoice(null); setAmount(''); }}>
-                <Text style={styles.modalCancelText}>Cancelar</Text>
-              </Pressable>
-              <Pressable style={styles.modalConfirm} onPress={confirmPayment}>
-                <Text style={styles.modalConfirmText}>Confirmar</Text>
-              </Pressable>
+        <DismissKeyboardView>
+          <KeyboardAvoidingView
+            style={{ flex: 1 }}
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          >
+            <View style={styles.modalOverlay}>
+              <View style={styles.modalBox}>
+                <Text style={styles.modalTitle}>Registar Pagamento</Text>
+                <Text style={styles.modalSubtitle}>
+                  Fatura #{payingInvoice?.number} — Falta{' '}
+                  <Text style={styles.highlightText}>
+                    {((payingInvoice?.total ?? 0) - (payingInvoice?.paidAmount ?? 0)).toLocaleString(
+                      'pt-AO'
+                    )}{' '}
+                    Kz
+                  </Text>
+                </Text>
+
+                <View style={styles.inputWrapper}>
+                  <TextInput
+                    style={styles.modalInput}
+                    placeholder="Valor a receber (Kz)"
+                    placeholderTextColor={theme.colors.outline}
+                    keyboardType="numeric"
+                    value={amount}
+                    onChangeText={setAmount}
+                    autoFocus
+                  />
+                  <Pressable style={styles.fullPayChip} onPress={handleFillFullAmount}>
+                    <Text style={styles.fullPayChipText}>Total</Text>
+                  </Pressable>
+                </View>
+
+                <View style={styles.modalActions}>
+                  <Pressable
+                    style={styles.modalCancel}
+                    onPress={() => {
+                      setPayingInvoice(null);
+                      setAmount('');
+                    }}
+                  >
+                    <Text style={styles.modalCancelText}>Cancelar</Text>
+                  </Pressable>
+
+                  <Pressable style={styles.modalConfirm} onPress={confirmPayment}>
+                    <Text style={styles.modalConfirmText}>Confirmar</Text>
+                  </Pressable>
+                </View>
+              </View>
             </View>
-          </View>
-        </View>
+          </KeyboardAvoidingView>
+        </DismissKeyboardView>
       </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.background },
-  summaryCard: { backgroundColor: COLORS.surface, borderRadius: 16, padding: 20, marginHorizontal: 20, alignItems: 'center' },
-  summaryLabel: { color: COLORS.textMuted, fontSize: 13 },
-  summaryValue: { color: COLORS.accent, fontSize: 28, fontWeight: '700', marginTop: 4 },
-  callBtn: { flexDirection: 'row', gap: 6, alignItems: 'center', backgroundColor: COLORS.primary, borderRadius: 10, paddingVertical: 8, paddingHorizontal: 16, marginTop: 12 },
-  callBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '600' },
-  list: { padding: 20, gap: 10 },
-  row: { backgroundColor: COLORS.surface, borderRadius: 12, padding: 14, gap: 10 },
-  rowInfo: {},
-  rowNumber: { color: '#FFFFFF', fontSize: 14, fontWeight: '600' },
-  rowMeta: { color: COLORS.textMuted, fontSize: 12, marginTop: 2 },
-  payBtn: { backgroundColor: COLORS.primary, borderRadius: 10, paddingVertical: 10, alignItems: 'center' },
-  payBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '600' },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center' },
-  modalBox: { backgroundColor: COLORS.surface, borderRadius: 16, padding: 20, width: '85%' },
-  modalTitle: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
-  modalSubtitle: { color: COLORS.textMuted, fontSize: 13, marginTop: 4, marginBottom: 12 },
-  modalInput: { backgroundColor: COLORS.background, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 14, fontSize: 18, color: '#FFFFFF', textAlign: 'center' },
-  modalActions: { flexDirection: 'row', gap: 10, marginTop: 16 },
-  modalCancel: { flex: 1, backgroundColor: COLORS.background, borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
-  modalCancelText: { color: COLORS.textMuted, fontSize: 14, fontWeight: '600' },
-  modalConfirm: { flex: 1, backgroundColor: COLORS.primary, borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
-  modalConfirmText: { color: '#FFFFFF', fontSize: 14, fontWeight: '600' },
+  container: {
+    flex: 1,
+    backgroundColor: theme.colors.background,
+  },
+  centered: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: theme.colors.background,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: theme.spacing.marginMobile,
+    paddingTop: theme.spacing.stackLg,
+    paddingBottom: theme.spacing.stackMd,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.surfaceContainer,
+  },
+  backBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: theme.rounded.full,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  headerTitle: {
+    ...theme.typography.headlineMd,
+    color: theme.colors.onBackground,
+  },
+  listContent: {
+    paddingHorizontal: theme.spacing.marginMobile,
+    paddingTop: theme.spacing.stackLg,
+    paddingBottom: 40,
+  },
+  summaryCard: {
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    borderRadius: theme.rounded.lg,
+    padding: theme.spacing.stackLg,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+    marginBottom: theme.spacing.stackLg,
+  },
+  summaryLabel: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+  },
+  summaryValue: {
+    ...theme.typography.displayCurrency,
+    color: theme.colors.primary,
+    fontSize: 34,
+    marginVertical: 2,
+  },
+  progressContainer: {
+    marginVertical: theme.spacing.stackMd,
+  },
+  progressBarTrack: {
+    height: 8,
+    backgroundColor: theme.colors.surfaceContainerHigh,
+    borderRadius: theme.rounded.full,
+    overflow: 'hidden',
+  },
+  progressBarFill: {
+    height: '100%',
+    backgroundColor: '#2e7d32',
+  },
+  progressText: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 12,
+    marginTop: 6,
+  },
+  contactActions: {
+    flexDirection: 'row',
+    gap: theme.spacing.stackSm,
+    marginTop: theme.spacing.stackSm,
+  },
+  callBtn: {
+    flex: 1,
+    height: 48,
+    backgroundColor: theme.colors.primary,
+    borderRadius: theme.rounded.full,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  callBtnText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onPrimary,
+  },
+  reminderBtn: {
+    flex: 1,
+    height: 48,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    borderRadius: theme.rounded.full,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  reminderBtnText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.primary,
+  },
+  sectionTitle: {
+    ...theme.typography.headlineMd,
+    color: theme.colors.onBackground,
+    marginBottom: theme.spacing.stackMd,
+  },
+  invoiceCard: {
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    borderRadius: theme.rounded.md,
+    padding: theme.spacing.stackMd,
+    marginBottom: theme.spacing.stackMd,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  invoiceHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.surfaceContainer,
+    paddingBottom: theme.spacing.stackSm,
+  },
+  invoiceInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.stackSm,
+  },
+  invoiceNumber: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onBackground,
+  },
+  invoiceDate: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 12,
+  },
+  invoiceDetails: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginVertical: theme.spacing.stackMd,
+  },
+  detailLabel: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 12,
+  },
+  detailValue: {
+    ...theme.typography.headlineMd,
+    color: theme.colors.primary,
+    fontSize: 18,
+  },
+  partialBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.tertiaryContainer,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: theme.rounded.full,
+    gap: 4,
+  },
+  partialBadgeText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onTertiaryContainer,
+    fontSize: 11,
+  },
+  payBtn: {
+    height: 48, // Fat-Finger
+    backgroundColor: theme.colors.primary,
+    borderRadius: theme.rounded.default,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  payBtnText: {
+    ...theme.typography.mobileAction,
+    color: theme.colors.onPrimary,
+    fontSize: 14,
+  },
+  empty: {
+    paddingVertical: 40,
+    alignItems: 'center',
+    gap: theme.spacing.stackSm,
+  },
+  emptyIconCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: theme.rounded.full,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: theme.spacing.stackSm,
+  },
+  emptyTitle: {
+    ...theme.typography.headlineMd,
+    color: theme.colors.onBackground,
+  },
+  emptySubtext: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    textAlign: 'center',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: theme.spacing.marginMobile,
+  },
+  modalBox: {
+    width: '100%',
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    borderRadius: theme.rounded.lg,
+    padding: theme.spacing.stackLg,
+    gap: theme.spacing.stackMd,
+  },
+  modalTitle: {
+    ...theme.typography.headlineMd,
+    color: theme.colors.onBackground,
+  },
+  modalSubtitle: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+  },
+  highlightText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.primary,
+  },
+  inputWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.surfaceContainer,
+    borderRadius: theme.rounded.default,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+    paddingRight: 6,
+  },
+  modalInput: {
+    flex: 1,
+    ...theme.typography.bodyLg,
+    color: theme.colors.onBackground,
+    paddingHorizontal: theme.spacing.stackMd,
+    height: 52,
+  },
+  fullPayChip: {
+    backgroundColor: theme.colors.primaryContainer,
+    paddingHorizontal: theme.spacing.stackMd,
+    paddingVertical: 8,
+    borderRadius: theme.rounded.sm,
+  },
+  fullPayChipText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onPrimaryContainer,
+    fontSize: 12,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: theme.spacing.stackMd,
+    marginTop: theme.spacing.stackSm,
+  },
+  modalCancel: {
+    paddingVertical: theme.spacing.stackSm,
+    paddingHorizontal: theme.spacing.stackMd,
+  },
+  modalCancelText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.outline,
+  },
+  modalConfirm: {
+    backgroundColor: theme.colors.primary,
+    paddingVertical: theme.spacing.stackSm,
+    paddingHorizontal: theme.spacing.stackLg,
+    borderRadius: theme.rounded.default,
+  },
+  modalConfirmText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onPrimary,
+  },
 });

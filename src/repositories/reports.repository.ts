@@ -1,7 +1,6 @@
-// repositories/reports.repository.ts
 import { db } from '@/src/db/client';
 import { expenses, invoiceItems, invoices } from '@/src/db/schema/index';
-import { and, eq, gte, sql } from 'drizzle-orm';
+import { and, eq, gte, lt, sql } from 'drizzle-orm';
 
 export type Period = 'hoje' | 'semana' | 'mes';
 
@@ -79,7 +78,7 @@ export async function getExpensesSummary(period: Period) {
   const [result] = await db
     .select({
       totalGastos: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.type} = 'gasto' THEN ${expenses.amount} ELSE 0 END), 0)`,
-      totalEntradas: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.type} = 'entrada' THEN ${expenses.amount} ELSE 0 END), 0)`,
+      totalExtra: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.type} = 'extra' THEN ${expenses.amount} ELSE 0 END), 0)`,
       totalRetiradas: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.type} = 'retirada_pessoal' THEN ${expenses.amount} ELSE 0 END), 0)`,
     })
     .from(expenses)
@@ -87,7 +86,7 @@ export async function getExpensesSummary(period: Period) {
 
   return {
     totalGastos: result?.totalGastos ?? 0,
-    totalEntradas: result?.totalEntradas ?? 0,
+    totalExtra: result?.totalExtra ?? 0,
     totalRetiradas: result?.totalRetiradas ?? 0,
   };
 }
@@ -105,17 +104,33 @@ export async function getCashReceived(period: Period) {
   return result?.total ?? 0;
 }
 
-// Lucro líquido do NEGÓCIO continua a não contar retiradas — retirar
-// dinheiro para casa não é uma despesa operacional, é uma decisão pessoal
-// sobre o que já foi ganho.
+export async function getCostOfGoodsReceived(period: Period) {
+  const start = getPeriodStart(period);
+  const rows = await db
+    .select({ total: invoices.total, totalCost: invoices.totalCost, paidAmount: invoices.paidAmount })
+    .from(invoices)
+    .where(gte(invoices.createdAt, start));
+
+  return rows.reduce((sum, inv) => {
+    if (inv.total <= 0) return sum;
+    const proportion = inv.paidAmount / inv.total;
+    return sum + inv.totalCost * proportion;
+  }, 0);
+}
+
 export async function getNetProfit(period: Period) {
-  const [cashReceived, exp] = await Promise.all([getCashReceived(period), getExpensesSummary(period)]);
+  const [cashReceived, costOfGoods, exp] = await Promise.all([
+    getCashReceived(period),
+    getCostOfGoodsReceived(period),
+    getExpensesSummary(period),
+  ]);
 
   return {
     cashReceived,
+    costOfGoods,
     totalGastos: exp.totalGastos,
-    totalEntradas: exp.totalEntradas,
-    netProfit: cashReceived - exp.totalGastos + exp.totalEntradas,
+    totalExtra: exp.totalExtra,
+    netProfit: cashReceived - costOfGoods - exp.totalGastos + exp.totalExtra,
   };
 }
 
@@ -144,4 +159,30 @@ export async function getExpensesByCategory(period: Period) {
     .where(and(eq(expenses.type, 'gasto'), gte(expenses.createdAt, start)))
     .groupBy(expenses.category)
     .orderBy(sql`SUM(${expenses.amount}) DESC`);
+}
+
+function getPreviousPeriodRange(period: Period): { start: Date; end: Date } {
+  const now = new Date();
+  const end = getPeriodStart(period); // início do período atual = fim do período anterior
+
+  const start = new Date(end);
+  if (period === 'hoje') start.setDate(start.getDate() - 1);
+  else if (period === 'semana') start.setDate(start.getDate() - 7);
+  else start.setMonth(start.getMonth() - 1);
+
+  return { start, end };
+}
+
+export async function getGrowthPercentage(period: Period): Promise<number> {
+  const current = await getCashReceived(period);
+  const { start, end } = getPreviousPeriodRange(period);
+
+  const [result] = await db
+    .select({ total: sql<number>`COALESCE(SUM(${invoices.paidAmount}), 0)` })
+    .from(invoices)
+    .where(and(gte(invoices.createdAt, start), lt(invoices.createdAt, end)));
+
+  const previous = result?.total ?? 0;
+  if (previous === 0) return current > 0 ? 100 : 0; // evita divisão por zero
+  return Math.round(((current - previous) / previous) * 100);
 }

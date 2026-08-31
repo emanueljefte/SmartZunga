@@ -1,77 +1,510 @@
 import { ScreenHeader } from '@/src/components/ScreenHeader';
-import { COLORS } from '@/src/constants/colors';
+import { Skeleton } from '@/src/components/Skeleton';
+import { SkeletonList } from '@/src/components/SkeletonList';
+import { theme } from '@/src/constants/theme';
 import { db } from '@/src/db/client';
 import { InvoiceRepository } from '@/src/repositories/invoice.repository';
 import { router, useFocusEffect } from 'expo-router';
-import { BookOpen } from 'lucide-react-native';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  BookOpen,
+  Check,
+  Clock,
+  Filter,
+  Wallet
+} from 'lucide-react-native';
 import { useCallback, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  FlatList,
+  Image,
+  Modal,
+  Pressable,
+  StyleSheet,
+  Text,
+  View
+} from 'react-native';
 
 const invoiceRepo = new InvoiceRepository(db);
 
-type Debt = { customerId: string; customerName: string; customerPhone: string | null; totalOwed: number; invoiceCount: number };
+type Debt = {
+  customerId: string;
+  customerName: string;
+  customerPhone: string | null;
+  customerPhotoUri?: string | null;
+  totalOwed: number;
+  invoiceCount: number;
+  lastPurchaseDate?: Date | string;
+  isOverdue?: boolean;
+  oldestDebtDate: Date;
+};
+
+type SortOption = 'valor' | 'antiguidade' | 'nome';
+
+const SORT_LABELS: Record<SortOption, string> = {
+  valor: 'Quem deve mais',
+  antiguidade: 'Dívida mais antiga',
+  nome: 'Nome (A-Z)',
+};
 
 export default function Caderneta() {
   const [debts, setDebts] = useState<Debt[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [sortBy, setSortBy] = useState<SortOption>('valor');
+  const [showSortMenu, setShowSortMenu] = useState(false);
+
 
   useFocusEffect(
     useCallback(() => {
-      invoiceRepo.getDebtsByCustomer().then(setDebts as any);
+      setLoading(true);
+      invoiceRepo.getDebtsByCustomer().then((data) => {
+        setDebts(data as Debt[]);
+        setLoading(false);
+      });
     }, [])
   );
 
+  const sortedDebts = [...debts].sort((a, b) => {
+    if (sortBy === 'valor') return b.totalOwed - a.totalOwed;
+    if (sortBy === 'antiguidade') return a.oldestDebtDate.getTime() - b.oldestDebtDate.getTime();
+    return a.customerName.localeCompare(b.customerName);
+  });
+
   const totalGeral = debts.reduce((sum, d) => sum + d.totalOwed, 0);
+  const totalVencidos = debts.filter((d) => d.isOverdue).length;
+
+  // Helper para gerar iniciais do nome do cliente
+  const getInitials = (name: string) => {
+    const parts = name.trim().split(' ');
+    if (parts.length >= 2) {
+      return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+    }
+    return name.slice(0, 2).toUpperCase();
+  };
+
+  if (loading) {
+    return (
+      <View style={styles.container}>
+        <ScreenHeader title="Caderneta" />
+        <Skeleton width="100%" height={90} borderRadius={16} style={{ marginHorizontal: 20, marginBottom: 20 }} />
+        <SkeletonList count={5} />
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
-      <ScreenHeader title="Caderneta" />
+      {/* 1. Header do Ecrã com Título e Botão Filtrar */}
+      <View style={styles.header}>
+        <Pressable style={styles.backBtn} onPress={() => router.back()} hitSlop={12}>
+          <ArrowLeft size={22} color={theme.colors.onBackground} />
+        </Pressable>
+        <View>
+          <Text style={styles.headerTitle}>Caderneta (Fiado)</Text>
+          <Text style={styles.headerSubtitle}>Dívidas pendentes</Text>
+        </View>
 
-      <View style={styles.summaryCard}>
-        <Text style={styles.summaryLabel}>Total a receber</Text>
-        <Text style={styles.summaryValue}>{totalGeral.toLocaleString('pt-AO')} Kz</Text>
-        <Text style={styles.summaryMeta}>{debts.length} {debts.length === 1 ? 'pessoa' : 'pessoas'}</Text>
+        <Pressable style={styles.filterBtn} onPress={() => setShowSortMenu(true)}>
+          <Filter size={16} color={theme.colors.onBackground} />
+          <Text style={styles.filterBtnText}>{SORT_LABELS[sortBy]}</Text>
+        </Pressable>
       </View>
 
-      {debts.length === 0 ? (
-        <View style={styles.empty}>
-          <BookOpen color={COLORS.textMuted} size={40} />
-          <Text style={styles.emptyText}>Ninguém te deve nada agora 🎉</Text>
-        </View>
-      ) : (
-        <FlatList
-          data={debts}
-          keyExtractor={(item) => item.customerId}
-          contentContainerStyle={styles.list}
-          renderItem={({ item }) => (
+      <FlatList
+        keyboardShouldPersistTaps="handled"
+        data={sortedDebts}
+        keyExtractor={(item) => item.customerId}
+        contentContainerStyle={styles.listContent}
+        showsVerticalScrollIndicator={false}
+        ListHeaderComponent={
+          <>
+            {/* 2. Card de Resumo do Fiado */}
+            <View style={styles.summaryCard}>
+              <View style={styles.summaryHeaderRow}>
+                <Wallet size={18} color={theme.colors.primary} />
+                <Text style={styles.summaryLabel}>Total a Receber</Text>
+              </View>
+
+              <Text style={styles.summaryValue}>
+                Kz {totalGeral.toLocaleString('pt-AO')}
+              </Text>
+
+              <View style={styles.summaryDivider} />
+
+              <View style={styles.summaryStatsRow}>
+                <View style={styles.statBox}>
+                  <Text style={styles.statLabel}>Clientes em Dívida</Text>
+                  <Text style={styles.statValue}>{debts.length}</Text>
+                </View>
+
+                <View style={styles.statBox}>
+                  <Text style={styles.statLabel}>Vencidos (&gt;30 dias)</Text>
+                  <Text style={[styles.statValue, totalVencidos > 0 && styles.statValueDanger]}>
+                    {totalVencidos}
+                  </Text>
+                </View>
+              </View>
+            </View>
+          </>
+        }
+        ListEmptyComponent={
+          <View style={styles.empty}>
+            <View style={styles.emptyIconCircle}>
+              <BookOpen color={theme.colors.outline} size={36} />
+            </View>
+            <Text style={styles.emptyTitle}>Ninguém te deve nada agora 🎉</Text>
+            <Text style={styles.emptySubtext}>
+              As vendas fiado registadas na caderneta aparecerão aqui.
+            </Text>
+          </View>
+        }
+        renderItem={({ item }) => {
+          const isOverdue = item.isOverdue;
+
+          return (
             <Pressable
-              style={styles.row}
+              style={[styles.debtCard, isOverdue && styles.debtCardOverdue]}
               onPress={() => router.push(`/(tabs)/mais/caderneta/${item.customerId}`)}
             >
-              <View style={styles.rowInfo}>
-                <Text style={styles.rowName}>{item.customerName}</Text>
-                <Text style={styles.rowMeta}>{item.invoiceCount} {item.invoiceCount === 1 ? 'fatura' : 'faturas'}</Text>
+              {/* Cabeçalho do Cartão com Avatar e Status */}
+              <View style={styles.cardHeader}>
+                <View style={styles.customerInfoRow}>
+                  {item.customerPhotoUri ? (
+                    <Image source={{ uri: item.customerPhotoUri }} style={styles.avatarImage} />
+                  ) : (
+                    <View style={styles.avatarPlaceholder}>
+                      <Text style={styles.avatarText}>{getInitials(item.customerName)}</Text>
+                    </View>
+                  )}
+
+                  <View style={styles.customerTextDetails}>
+                    <View style={styles.nameRow}>
+                      <Text style={styles.customerName}>{item.customerName}</Text>
+                      {isOverdue && (
+                        <View style={styles.overdueBadge}>
+                          <Text style={styles.overdueBadgeText}>Vencido</Text>
+                        </View>
+                      )}
+                    </View>
+
+                    <View style={styles.lastPurchaseRow}>
+                      {isOverdue ? (
+                        <AlertTriangle size={12} color={theme.colors.error} />
+                      ) : (
+                        <Clock size={12} color={theme.colors.onSurfaceVariant} />
+                      )}
+                      <Text style={[styles.lastPurchaseText, isOverdue && styles.lastPurchaseTextOverdue]}>
+                        Última:{' '}
+                        {item.lastPurchaseDate
+                          ? new Date(item.lastPurchaseDate).toLocaleDateString('pt-AO', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                          })
+                          : 'Sem data'}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
               </View>
-              <Text style={styles.rowAmount}>{item.totalOwed.toLocaleString('pt-AO')} Kz</Text>
+
+              {/* Corpo do Cartão: Valor Devido e Botão Registar Pagamento */}
+              <View style={styles.cardBody}>
+                <View>
+                  <Text style={styles.owedLabel}>Dívida Atual</Text>
+                  <Text style={styles.owedValue}>
+                    Kz {item.totalOwed.toLocaleString('pt-AO')}
+                  </Text>
+                </View>
+
+                <Pressable
+                  style={styles.payBtn}
+                  onPress={() => router.push(`/(tabs)/mais/caderneta/${item.customerId}?action=pay`)}
+                >
+                  <Text style={styles.payBtnText}>Registar Pagamento</Text>
+                </Pressable>
+              </View>
             </Pressable>
-          )}
-        />
-      )}
+          );
+        }}
+      />
+      <Modal visible={showSortMenu} transparent animationType="fade">
+        <Pressable style={styles.modalOverlay} onPress={() => setShowSortMenu(false)}>
+          <Pressable style={styles.sortMenuBox} onPress={() => { }}>
+            <Text style={styles.sortMenuTitle}>Ordenar por</Text>
+            {(Object.keys(SORT_LABELS) as SortOption[]).map((option) => (
+              <Pressable
+                key={option}
+                style={styles.sortOption}
+                onPress={() => { setSortBy(option); setShowSortMenu(false); }}
+              >
+                <Text style={styles.sortOptionText}>{SORT_LABELS[option]}</Text>
+                {sortBy === option && <Check size={18} color={theme.colors.primary} />}
+              </Pressable>
+            ))}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.background },
-  summaryCard: { backgroundColor: COLORS.surface, borderRadius: 16, padding: 20, marginHorizontal: 20 },
-  summaryLabel: { color: COLORS.textMuted, fontSize: 13 },
-  summaryValue: { color: COLORS.accent, fontSize: 32, fontWeight: '700', marginTop: 4 },
-  summaryMeta: { color: COLORS.textMuted, fontSize: 13, marginTop: 4 },
-  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
-  emptyText: { color: COLORS.textMuted, fontSize: 15 },
-  list: { padding: 20, gap: 10 },
-  row: { backgroundColor: COLORS.surface, borderRadius: 12, padding: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  rowInfo: {},
-  rowName: { color: '#FFFFFF', fontSize: 15, fontWeight: '500' },
-  rowMeta: { color: COLORS.textMuted, fontSize: 13, marginTop: 2 },
-  rowAmount: { color: COLORS.accent, fontSize: 16, fontWeight: '700' },
+  container: {
+    flex: 1,
+    backgroundColor: theme.colors.background,
+  },
+  centered: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: theme.colors.background,
+  },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: theme.spacing.marginMobile,
+    paddingTop: theme.spacing.stackLg,
+    paddingBottom: theme.spacing.stackMd,
+  },
+  headerTitle: {
+    ...theme.typography.headlineLg,
+    color: theme.colors.onBackground,
+    fontSize: 22,
+  },
+  headerSubtitle: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 13,
+  },
+  filterBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.surfaceContainerLow,
+    paddingHorizontal: theme.spacing.stackSm,
+    paddingVertical: 8,
+    borderRadius: theme.rounded.default,
+    gap: 6,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  filterBtnText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onBackground,
+    fontSize: 13,
+  },
+  listContent: {
+    paddingHorizontal: theme.spacing.marginMobile,
+    paddingBottom: 100,
+  },
+  summaryCard: {
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    borderRadius: theme.rounded.lg,
+    padding: theme.spacing.stackLg,
+    marginBottom: theme.spacing.stackLg,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  summaryHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.stackSm,
+  },
+  summaryLabel: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 14,
+  },
+  summaryValue: {
+    ...theme.typography.displayCurrency,
+    color: theme.colors.primary,
+    fontSize: 32,
+    marginTop: 4,
+  },
+  summaryDivider: {
+    height: 1,
+    backgroundColor: theme.colors.outlineVariant,
+    marginVertical: theme.spacing.stackMd,
+  },
+  summaryStatsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  statBox: {
+    flex: 1,
+  },
+  statLabel: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 12,
+  },
+  statValue: {
+    ...theme.typography.headlineMd,
+    color: theme.colors.onBackground,
+    fontSize: 18,
+    marginTop: 2,
+  },
+  statValueDanger: {
+    color: theme.colors.error,
+  },
+  debtCard: {
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    borderRadius: theme.rounded.md,
+    padding: theme.spacing.stackMd,
+    marginBottom: theme.spacing.stackMd,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  debtCardOverdue: {
+    borderColor: theme.colors.errorContainer,
+    borderLeftWidth: 4,
+    borderLeftColor: theme.colors.error,
+  },
+  cardHeader: {
+    marginBottom: theme.spacing.stackMd,
+  },
+  customerInfoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.stackMd,
+  },
+  avatarImage: {
+    width: 44,
+    height: 44,
+    borderRadius: theme.rounded.full,
+  },
+  avatarPlaceholder: {
+    width: 44,
+    height: 44,
+    borderRadius: theme.rounded.full,
+    backgroundColor: theme.colors.surfaceContainerHigh,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  avatarText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.primary,
+    fontSize: 16,
+  },
+  customerTextDetails: {
+    flex: 1,
+  },
+  nameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.stackSm,
+  },
+  customerName: {
+    ...theme.typography.headlineMd,
+    color: theme.colors.onBackground,
+    fontSize: 17,
+  },
+  overdueBadge: {
+    backgroundColor: theme.colors.errorContainer,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: theme.rounded.full,
+  },
+  overdueBadgeText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onErrorContainer,
+    fontSize: 10,
+  },
+  lastPurchaseRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 2,
+  },
+  lastPurchaseText: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 12,
+  },
+  lastPurchaseTextOverdue: {
+    color: theme.colors.error,
+  },
+  cardBody: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-end',
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.surfaceContainer,
+    paddingTop: theme.spacing.stackSm,
+  },
+  owedLabel: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 12,
+  },
+  owedValue: {
+    ...theme.typography.headlineLg,
+    color: theme.colors.primary,
+    fontSize: 20,
+    marginTop: 2,
+  },
+  payBtn: {
+    height: 44,
+    backgroundColor: theme.colors.primary,
+    borderRadius: theme.rounded.default,
+    paddingHorizontal: theme.spacing.stackLg,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  payBtnText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onPrimary,
+    fontSize: 13,
+  },
+  empty: {
+    paddingVertical: 60,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: theme.spacing.stackSm,
+  },
+  emptyIconCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: theme.rounded.full,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: theme.spacing.stackSm,
+  },
+  emptyTitle: {
+    ...theme.typography.headlineMd,
+    color: theme.colors.onBackground,
+  },
+  emptySubtext: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    textAlign: 'center',
+  },
+  sortMenuBox: {
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    borderRadius: 16,
+    padding: 8,
+    width: '75%',
+    alignSelf: 'center',
+  },
+  sortMenuTitle: { color: theme.colors.onSurfaceVariant, fontSize: 12, fontWeight: '600', textTransform: 'uppercase', padding: 12 },
+  sortOption: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 14, paddingHorizontal: 12 },
+  sortOptionText: { color: theme.colors.onSurface, fontSize: 15 },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: theme.rounded.full,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
 });

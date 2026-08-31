@@ -4,6 +4,8 @@ import { settings } from '../db/schema/settings';
 
 const ONBOARDING_KEY = 'onboarding_completed';
 const LOW_STOCK_KEY = 'low_stock_threshold';
+const ACCOUNT_CREATED_AT_KEY = 'account_created_at';
+const PROFILE_PHOTO_KEY = 'profile_photo_uri';
 
 export async function getOnboardingStatus(): Promise<boolean> {
   const [row] = await db.select().from(settings).where(eq(settings.key, ONBOARDING_KEY));
@@ -53,4 +55,22 @@ export async function setSettingValue(key: string, value: string): Promise<void>
     .insert(settings)
     .values({ key, value })
     .onConflictDoUpdate({ target: settings.key, set: { value } });
+}
+
+export async function getAccountCreatedAt(): Promise<Date | null> {
+  const value = await getSettingValue(ACCOUNT_CREATED_AT_KEY);
+  return value ? new Date(value) : null;
+}
+
+export async function setAccountCreatedAt(date: Date): Promise<void> {
+  await setSettingValue(ACCOUNT_CREATED_AT_KEY, date.toISOString());
+}
+
+export async function getProfilePhoto(): Promise<string | null> {
+  return getSettingValue(PROFILE_PHOTO_KEY);
+}
+
+export async function setProfilePhoto(uri: string | null): Promise<void> {
+  if (uri) await setSettingValue(PROFILE_PHOTO_KEY, uri);
+  else await db.delete(settings).where(eq(settings.key, PROFILE_PHOTO_KEY));
 }

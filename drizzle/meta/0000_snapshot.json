@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "c60deab0-bbfa-48d1-bfba-cadc4db8063e",
+  "id": "8a7f24b0-c26b-48f6-a675-e84cabfea3f5",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "customers": {
@@ -167,7 +167,7 @@
           "name": "description",
           "type": "text",
           "primaryKey": false,
-          "notNull": true,
+          "notNull": false,
           "autoincrement": false
         },
         "amount": {
@@ -246,6 +246,27 @@
         },
         "related_invoice_id": {
           "name": "related_invoice_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "unit_cost": {
+          "name": "unit_cost",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "reason_category": {
+          "name": "reason_category",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "related_expense_id": {
+          "name": "related_expense_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -885,7 +906,7 @@
           "name": "cost_price",
           "type": "real",
           "primaryKey": false,
-          "notNull": true,
+          "notNull": false,
           "autoincrement": false
         },
         "photo_uri": {

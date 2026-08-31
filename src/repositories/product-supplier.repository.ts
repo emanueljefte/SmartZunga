@@ -1,5 +1,4 @@
-// repositories/product-supplier.repository.ts
-import { customers, productSuppliers } from '@/src/db/schema/index';
+import { customers, products, productSuppliers } from '@/src/db/schema/index';
 import { and, eq } from 'drizzle-orm';
 import type { ExpoSQLiteDatabase } from 'drizzle-orm/expo-sqlite';
 import { randomUUID } from 'expo-crypto';
@@ -31,6 +30,14 @@ export class ProductSupplierRepository {
     return this.db
       .select({ id: productSuppliers.productId })
       .from(productSuppliers)
+      .where(eq(productSuppliers.supplierId, supplierId));
+  }
+
+  async getProductsForSupplierDetailed(supplierId: string) {
+    return this.db
+      .select({ id: products.id, name: products.name, unit: products.unit, photoUri: products.photoUri })
+      .from(productSuppliers)
+      .innerJoin(products, eq(products.id, productSuppliers.productId))
       .where(eq(productSuppliers.supplierId, supplierId));
   }
 }

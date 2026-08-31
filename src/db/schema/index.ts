@@ -5,6 +5,7 @@ export * from './expenses';
 export * from './inventory';
 export * from './invoices';
 export * from './kixikila';
+export * from './product-categories';
 export * from './product-suppliers';
 export * from './products';
 export * from './savings';

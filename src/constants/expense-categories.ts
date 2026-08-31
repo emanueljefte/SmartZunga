@@ -1,48 +1,68 @@
-import { Bus, Gift, HeartPulse, HelpCircle, Home, Package, Receipt, ShoppingBasket, UtensilsCrossed, Warehouse } from 'lucide-react-native';
+// constants/expense-categories.ts (reescrito)
+
+import { Bus, Droplet, Gift, GraduationCap, HandCoins, HeartPulse, HelpCircle, Home, Package, PiggyBank, Receipt, RotateCcw, ShoppingBag, Users, Warehouse } from 'lucide-react-native';
+
+export type ExpenseType = 'gasto' | 'extra' | 'retirada_pessoal';
 
 export type ExpenseCategory = {
   key: string;
   label: string;
-  icon: typeof Bus;
+  icon: React.ElementType;
 };
 
-// Categorias baseadas diretamente nos gastos operacionais identificados
-// no levantamento teórico (transporte/candongueiro, armazenamento,
-// alimentação na rua, embalagens, taxas de bancada/municipais).
-export const GASTO_CATEGORIES: ExpenseCategory[] = [
-  { key: 'transporte', label: 'Transporte', icon: Bus },
-  { key: 'armazenamento', label: 'Armazenamento', icon: Warehouse },
-  { key: 'alimentacao', label: 'Alimentação', icon: UtensilsCrossed },
-  { key: 'embalagens', label: 'Embalagens/Sacos', icon: Package },
-  { key: 'taxas', label: 'Taxas', icon: Receipt },
-  { key: 'outro', label: 'Outro', icon: HelpCircle },
-];
+// Categoria "kixikila" REMOVIDA de propósito: kixikilas geridas dentro
+// do app já entram sozinhas via módulo Kixikila (registerPayoutReceived),
+// com o nome do grupo certo na descrição. Esta lista aqui é só para
+// registo manual do que o app não sabe automaticamente.
+export const CATEGORIES_BY_TYPE: Record<ExpenseType, ExpenseCategory[]> = {
+  gasto: [
+    { key: 'stock', label: 'Comprei Mercadoria', icon: ShoppingBag },
+    { key: 'transporte', label: 'Transporte', icon: Bus },
+    { key: 'armazem', label: 'Guardar Mercadoria', icon: Warehouse },
+    { key: 'alimentacao', label: 'Comida e Água', icon: Droplet },
+    { key: 'saude', label: 'Saúde do Negócio', icon: HeartPulse }, // ex: taxa sanitária, licença
+    { key: 'quota_kixikila', label: 'Quota da Kixikila', icon: PiggyBank }, 
+    { key: 'taxas', label: 'Taxas e Multas', icon: Receipt },
+    { key: 'outro', label: 'Outro Gasto', icon: HelpCircle },
+  ],
+  retirada_pessoal: [
+    { key: 'casa', label: 'Comida de Casa', icon: Home },
+    { key: 'saude_pessoal', label: 'Saúde da Família', icon: HeartPulse },
+    { key: 'escola', label: 'Escola dos Filhos', icon: GraduationCap },
+    { key: 'familia', label: 'Ajudar Família', icon: Users },
+    { key: 'outro', label: 'Outro', icon: HelpCircle },
+  ],
+  extra: [
+  { key: 'presente', label: 'Presente que Recebi', icon: Gift },
+  { key: 'kixikila_externa', label: 'Kixikila de Fora do App', icon: PiggyBank },
+  { key: 'emprestimo_recebido', label: 'Empréstimo Recebido', icon: HandCoins },
+  { key: 'reembolso', label: 'Reembolso', icon: RotateCcw },
+  { key: 'venda_bem_pessoal', label: 'Venda de Bem Pessoal', icon: Package },
+  { key: 'outro', label: 'Outra Entrada', icon: HelpCircle },
+],
+};
 
-export const RETIRADA_CATEGORIES: ExpenseCategory[] = [
-  { key: 'alimentacao_casa', label: 'Comida de casa', icon: Home },
-  { key: 'saude', label: 'Saúde', icon: HeartPulse },
-  { key: 'compras', label: 'Compras pessoais', icon: ShoppingBasket },
-  { key: 'outro', label: 'Outro', icon: HelpCircle },
-];
-
-export const RECOMPENSA_CATEGORIES: ExpenseCategory[] = [
-  { key: 'presente', label: 'Presente', icon: Gift },
-  { key: 'kixikila', label: 'Kixikila', icon: Gift },
-  { key: 'outro', label: 'Outro', icon: HelpCircle },
-];
-
-export function getCategoriesForType(type: 'gasto' | 'entrada' | 'retirada_pessoal'): ExpenseCategory[] {
-  if (type === 'gasto') return GASTO_CATEGORIES;
-  if (type === 'retirada_pessoal') return RETIRADA_CATEGORIES;
-  return RECOMPENSA_CATEGORIES;
+export function getCategoryLabel(type: ExpenseType, key: string): string {
+  return CATEGORIES_BY_TYPE[type].find((c) => c.key === key)?.label ?? key;
 }
 
-export function getCategoryLabel(type: 'gasto' | 'entrada' | 'retirada_pessoal', key: string): string {
-  const category = getCategoriesForType(type).find((c) => c.key === key);
-  return category?.label ?? key;
+export function getCategoryIcon(type: ExpenseType, key: string): React.ElementType {
+  return CATEGORIES_BY_TYPE[type].find((c) => c.key === key)?.icon ?? HelpCircle;
 }
 
-export function getCategoryIcon(type: 'gasto' | 'entrada' | 'retirada_pessoal', key: string) {
-  const category = getCategoriesForType(type).find((c) => c.key === key);
-  return category?.icon ?? HelpCircle;
-}
+export const TYPE_LABELS: Record<ExpenseType, string> = {
+  gasto: 'Gasto do Negócio',
+  retirada_pessoal: 'Para Casa',
+  extra: 'Extra',
+};
+
+export const CATEGORY_COLORS: Record<string, string> = {
+  stock: '#8D6E63',
+  transporte: '#FF8A65',
+  armazem: '#A1887F',
+  alimentacao: '#FFB74D',
+  quota_kixikila: '#4DB6AC',
+  saude: '#E57373',
+  taxas: '#90A4AE',
+  outro: '#B0BEC5',
+};

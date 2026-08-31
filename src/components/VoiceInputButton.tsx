@@ -1,7 +1,8 @@
-import { COLORS } from '@/src/constants/colors';
-import Voice from '@react-native-voice/voice';
+import { theme } from '@/src/constants/theme';
+import { requestSpeechPermission, startListening, stopListening } from '@/src/services/speech.service';
+import { useSpeechRecognitionEvent } from 'expo-speech-recognition';
 import { Mic, MicOff } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
 
 type Props = {
@@ -9,42 +10,40 @@ type Props = {
   size?: number;
 };
 
-// Toque simples liga/desliga (não press-and-hold) — segurar botão exige
-// coordenação motora fina que atrapalha em movimento/pressa de venda.
 export function VoiceInputButton({ onResult, size = 44 }: Props) {
   const [listening, setListening] = useState(false);
   const [error, setError] = useState(false);
 
-  useEffect(() => {
-    Voice.onSpeechResults = (e) => {
-      const text = e.value?.[0];
-      if (text) onResult(text);
-      setListening(false);
-    };
-    Voice.onSpeechError = () => {
-      setError(true);
-      setListening(false);
-      setTimeout(() => setError(false), 2000);
-    };
+  useSpeechRecognitionEvent('result', (event) => {
+    const text = event.results[0]?.transcript;
+    if (text) onResult(text);
+    setListening(false);
+  });
 
-    return () => {
-      Voice.destroy().then(Voice.removeAllListeners);
-    };
-  }, []);
+  useSpeechRecognitionEvent('error', () => {
+    setError(true);
+    setListening(false);
+    setTimeout(() => setError(false), 2000);
+  });
+
+  useSpeechRecognitionEvent('end', () => setListening(false));
 
   async function toggleListening() {
     if (listening) {
-      await Voice.stop();
+      stopListening();
       setListening(false);
       return;
     }
-    try {
-      await Voice.start('pt-PT'); // pt-AO raramente disponível nos packs do telemóvel
-      setListening(true);
-    } catch {
+
+    const granted = await requestSpeechPermission();
+    if (!granted) {
       setError(true);
       setTimeout(() => setError(false), 2000);
+      return;
     }
+
+    startListening();
+    setListening(true);
   }
 
   return (
@@ -58,11 +57,11 @@ export function VoiceInputButton({ onResult, size = 44 }: Props) {
       onPress={toggleListening}
     >
       {listening ? (
-        <ActivityIndicator color="#FFFFFF" size="small" />
+        <ActivityIndicator color={theme.colors.onPrimary} size="small" />
       ) : error ? (
-        <MicOff color="#FFFFFF" size={size * 0.45} />
+        <MicOff color={theme.colors.onPrimary} size={size * 0.45} />
       ) : (
-        <Mic color={COLORS.primary} size={size * 0.45} />
+        <Mic color={theme.colors.primary} size={size * 0.45} />
       )}
     </Pressable>
   );
@@ -70,12 +69,12 @@ export function VoiceInputButton({ onResult, size = 44 }: Props) {
 
 const styles = StyleSheet.create({
   btn: {
-    backgroundColor: COLORS.surface,
+    backgroundColor: theme.colors.surfaceContainerLow,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: COLORS.primary,
+    borderColor: theme.colors.primary,
   },
-  btnActive: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
-  btnError: { backgroundColor: COLORS.danger, borderColor: COLORS.danger },
+  btnActive: { backgroundColor: theme.colors.primary, borderColor: theme.colors.primary },
+  btnError: { backgroundColor: theme.colors.error, borderColor: theme.colors.error },
 });

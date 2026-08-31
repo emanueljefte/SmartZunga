@@ -1,8 +1,11 @@
-import { COLORS } from '@/src/constants/colors';
-import { pickFromGallery, takePhoto } from '@/src/services/photo.service';
+import * as ImagePicker from 'expo-image-picker';
 import { Camera, Image as ImageIcon, Package } from 'lucide-react-native';
 import { useState } from 'react';
-import { ActionSheetIOS, Alert, Image, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActionSheetIOS, Image, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import theme from '../constants/theme';
+import { pickFromGallery, saveToAppStorage } from '../services/photo.service';
+import { markTrustedSystemTransition } from '../services/security.service';
+
 
 type Props = {
   productId: string;
@@ -11,7 +14,7 @@ type Props = {
   size?: number;
 };
 
-export function ProductPhotoPicker({ productId, photoUri, onChange, size = 96 }: Props) {
+export function ProductPhotoPicker({ productId, photoUri, onChange, size = 110 }: Props) {
   const [showOptions, setShowOptions] = useState(false);
 
   function openOptions() {
@@ -28,17 +31,22 @@ export function ProductPhotoPicker({ productId, photoUri, onChange, size = 96 }:
     }
   }
 
-  async function handleTakePhoto() {
-    setShowOptions(false);
-    const uri = await takePhoto(productId);
-    if (uri) onChange(uri);
-    else Alert.alert('Permissão necessária', 'Ativa o acesso à câmera nas definições do telemóvel.');
+async function handleTakePhoto() {
+  setShowOptions(false);
+  markTrustedSystemTransition();
+  const { status } = await ImagePicker.requestCameraPermissionsAsync();
+  if (status !== 'granted') return;
+  const result = await ImagePicker.launchCameraAsync({ allowsEditing: true, aspect: [1, 1], quality: 0.5 });
+  if (!result.canceled) {
+    const uri = await saveToAppStorage(result.assets[0].uri, productId);
+    onChange(`${uri}?t=${Date.now()}`); // query string força o Image a não usar cache
   }
+}
 
   async function handlePickGallery() {
     setShowOptions(false);
     const uri = await pickFromGallery(productId);
-    if (uri) onChange(uri);
+    if (uri)onChange(`${uri}?t=${Date.now()}`);
   }
 
   return (
@@ -50,28 +58,28 @@ export function ProductPhotoPicker({ productId, photoUri, onChange, size = 96 }:
         {photoUri ? (
           <Image source={{ uri: photoUri }} style={{ width: size, height: size, borderRadius: size / 2 }} />
         ) : (
-          <Package color={COLORS.textMuted} size={size * 0.4} />
+          <Package color={theme.colors.outline} size={size * 0.4} />
         )}
         <View style={styles.badge}>
-          <Camera color="#FFFFFF" size={14} />
+          <Camera color={theme.colors.onPrimary} size={14} />
         </View>
       </Pressable>
 
-      <Modal visible={showOptions} transparent animationType="slide">
+      <Modal visible={showOptions} transparent animationType="slide" onRequestClose={() => setShowOptions(false)}>
         <Pressable style={styles.overlay} onPress={() => setShowOptions(false)}>
-          <View style={styles.sheet}>
+          <Pressable style={styles.sheet} onPress={() => { }}>
             <Pressable style={styles.option} onPress={handleTakePhoto}>
-              <Camera color="#FFFFFF" size={20} />
+              <Camera color={theme.colors.onSurface} size={20} />
               <Text style={styles.optionText}>Tirar foto</Text>
             </Pressable>
             <Pressable style={styles.option} onPress={handlePickGallery}>
-              <ImageIcon color="#FFFFFF" size={20} />
+              <ImageIcon color={theme.colors.onSurface} size={20} />
               <Text style={styles.optionText}>Escolher da galeria</Text>
             </Pressable>
             <Pressable style={styles.cancelOption} onPress={() => setShowOptions(false)}>
               <Text style={styles.cancelText}>Cancelar</Text>
             </Pressable>
-          </View>
+          </Pressable>
         </Pressable>
       </Modal>
     </View>
@@ -81,7 +89,7 @@ export function ProductPhotoPicker({ productId, photoUri, onChange, size = 96 }:
 const styles = StyleSheet.create({
   container: { alignItems: 'center' },
   photoBox: {
-    backgroundColor: COLORS.surface,
+    backgroundColor: theme.colors.surfaceContainerLow,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'visible',
@@ -93,16 +101,16 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: COLORS.primary,
+    backgroundColor: theme.colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
-    borderColor: COLORS.background,
+    borderColor: theme.colors.background,
   },
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'flex-end' },
-  sheet: { backgroundColor: COLORS.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20 },
+  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
+  sheet: { backgroundColor: theme.colors.surfaceContainerLowest, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20 },
   option: { flexDirection: 'row', gap: 12, alignItems: 'center', paddingVertical: 14 },
-  optionText: { color: '#FFFFFF', fontSize: 15 },
+  optionText: { color: theme.colors.onSurface, fontSize: 15 },
   cancelOption: { paddingVertical: 14, alignItems: 'center', marginTop: 8 },
-  cancelText: { color: COLORS.textMuted, fontSize: 14, fontWeight: '600' },
+  cancelText: { color: theme.colors.onSurfaceVariant, fontSize: 14, fontWeight: '600' },
 });

@@ -1,18 +1,58 @@
-import { ScreenHeader } from '@/src/components/ScreenHeader';
-import { COLORS } from '@/src/constants/colors';
+import { theme } from '@/src/constants/theme';
 import { db } from '@/src/db/client';
 import { CustomerRepository } from '@/src/repositories/customer.repository';
 import { InvoiceRepository } from '@/src/repositories/invoice.repository';
+import { ProductSupplierRepository } from '@/src/repositories/product-supplier.repository';
+import { ProductRepository } from '@/src/repositories/product.repository';
+import { isValidAngolaPhone } from '@/src/utils/validation';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { FileText, Trash2 } from 'lucide-react-native';
+import {
+  ArrowLeft,
+  Check,
+  ChevronRight,
+  FileText,
+  MessageSquare,
+  Package,
+  Phone,
+  Plus,
+  Trash2,
+  Truck,
+  User,
+  X,
+} from 'lucide-react-native';
 import { useCallback, useState } from 'react';
-import { Alert, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList, Image, Linking, Modal, Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View
+} from 'react-native';
 
 const customerRepo = new CustomerRepository(db);
 const invoiceRepo = new InvoiceRepository(db);
 
-type Customer = { id: string; type: 'cliente' | 'fornecedor'; name: string; phone: string | null };
-type Invoice = { id: string; number: number; total: number; createdAt: Date };
+type Customer = {
+  id: string;
+  type: 'cliente' | 'fornecedor';
+  name: string;
+  phone: string | null;
+  photoUri?: string | null;
+};
+
+type Invoice = {
+  id: string;
+  number: number;
+  total: number;
+  createdAt: Date;
+};
+
+const productSupplierRepo = new ProductSupplierRepository(db);
+const productRepo = new ProductRepository(db);
+
+type ProductLink = { id: string; name: string; unit: string; photoUri: string | null };
 
 export default function ClienteDetalhe() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -21,6 +61,13 @@ export default function ClienteDetalhe() {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  const [linkedProducts, setLinkedProducts] = useState<ProductLink[]>([]);
+  const [showProductPicker, setShowProductPicker] = useState(false);
+  const [availableProducts, setAvailableProducts] = useState<ProductLink[]>([]);
+
+  const phoneError = phone.length > 0 && !isValidAngolaPhone(phone);
 
   useFocusEffect(
     useCallback(() => {
@@ -29,22 +76,38 @@ export default function ClienteDetalhe() {
   );
 
   async function load() {
-    const [c, inv] = await Promise.all([customerRepo.findById(id), invoiceRepo.findByCustomer(id)]);
+    setLoading(true);
+    const [c, inv] = await Promise.all([
+      customerRepo.findById(id),
+      invoiceRepo.findByCustomer(id),
+    ]);
     setCustomer(c);
     setName(c?.name ?? '');
     setPhone(c?.phone ?? '');
     setInvoices(inv);
+
+    if (c?.type === 'fornecedor') {
+      const products = await productSupplierRepo.getProductsForSupplierDetailed(id);
+      setLinkedProducts(products);
+    }
+
+    setLoading(false);
   }
 
   async function handleSave() {
-    if (!name.trim() || saving) return;
+    if (!name.trim() || saving || phoneError) return;
     setSaving(true);
-    await customerRepo.update(id, { name: name.trim(), phone: phone.trim() || undefined });
-    setSaving(false);
+    try {
+      await customerRepo.update(id, { name: name.trim(), phone: phone.length > 0 ? phone.replace(/\D/g, '') : undefined });
+    } catch {
+      Alert.alert('Erro', 'Não foi possível atualizar as informações.');
+    } finally {
+      setSaving(false);
+    }
   }
 
   function handleDelete() {
-    Alert.alert('Remover', `Remover ${customer?.name}?`, [
+    Alert.alert('Remover Contacto', `Tens a certeza que desejas remover ${customer?.name}?`, [
       { text: 'Cancelar', style: 'cancel' },
       {
         text: 'Remover',
@@ -57,98 +120,540 @@ export default function ClienteDetalhe() {
     ]);
   }
 
-  if (!customer) return null;
+  async function openProductPicker() {
+    const all = await productRepo.findAll();
+    setAvailableProducts(all.filter((p) => !linkedProducts.some((lp) => lp.id === p.id)));
+    setShowProductPicker(true);
+  }
+
+  async function handleLinkProduct(productId: string) {
+    await productSupplierRepo.link(productId, id);
+    setShowProductPicker(false);
+    load();
+  }
+
+  async function handleUnlinkProduct(productId: string) {
+    await productSupplierRepo.unlink(productId, id);
+    load();
+  }
+
+  const handleCall = () => {
+    if (phone) Linking.openURL(`tel:${phone}`);
+  };
+
+  const handleMessage = () => {
+    if (phone) {
+      const cleaned = phone.replace(/\D/g, '');
+      Linking.openURL(`https://wa.me/${cleaned}`);
+    }
+  };
+
+  if (loading || !customer) {
+    return (
+      <View style={styles.centered}>
+        <ActivityIndicator size="large" color={theme.colors.primary} />
+      </View>
+    );
+  }
 
   const totalSpent = invoices.reduce((sum, i) => sum + i.total, 0);
+  const isCliente = customer.type === 'cliente';
 
   return (
-    <FlatList
-      style={styles.container}
-      contentContainerStyle={styles.content}
-      data={invoices}
-      keyExtractor={(item) => item.id}
-      ListHeaderComponent={
-        <>
-          <ScreenHeader title={customer.type === 'cliente' ? 'Cliente' : 'Fornecedor'} />
+    <View style={styles.container}>
+      {/* 1. Header do Ecrã */}
+      <View style={styles.header}>
+        <Pressable style={styles.backBtn} onPress={() => router.back()} hitSlop={12}>
+          <ArrowLeft size={22} color={theme.colors.onBackground} />
+        </Pressable>
+        <Text style={styles.headerTitle}>
+          {isCliente ? 'Detalhes do Cliente' : 'Detalhes do Fornecedor'}
+        </Text>
+        <Pressable style={styles.deleteHeaderBtn} onPress={handleDelete} hitSlop={12}>
+          <Trash2 size={20} color={theme.colors.error} />
+        </Pressable>
+      </View>
 
-          <Text style={styles.label}>Nome</Text>
-          <TextInput style={styles.input} value={name} onChangeText={setName} onBlur={handleSave} />
+      <FlatList
+        keyboardShouldPersistTaps="handled"
+        style={styles.container}
+        contentContainerStyle={styles.content}
+        data={invoices}
+        keyExtractor={(item) => item.id}
+        showsVerticalScrollIndicator={false}
+        ListHeaderComponent={
+          <>
+            {/* 2. Topo Visual com Avatar e Ações Rápidas */}
+            <View style={styles.profileCard}>
+              <View style={styles.avatarWrapper}>
+                <View style={[styles.avatarCircle, !isCliente && styles.avatarCircleFornecedor]}>
+                  {isCliente ? (
+                    <User size={32} color={theme.colors.onPrimary} />
+                  ) : (
+                    <Truck size={32} color={theme.colors.onPrimary} />
+                  )}
+                </View>
+                <View style={styles.badgeType}>
+                  <Text style={styles.badgeTypeText}>
+                    {isCliente ? 'Cliente' : 'Fornecedor'}
+                  </Text>
+                </View>
+              </View>
 
-          <Text style={styles.label}>Telefone</Text>
-          <TextInput
-            style={styles.input}
-            value={phone}
-            onChangeText={setPhone}
-            onBlur={handleSave}
-            keyboardType="phone-pad"
-            placeholder="Sem número"
-            placeholderTextColor="#8A8A8A"
-          />
+              {/* Botões Rápidos de Chamada e Mensagem */}
+              {phone ? (
+                <View style={styles.quickContactRow}>
+                  <Pressable style={styles.contactBtn} onPress={handleCall}>
+                    <Phone size={18} color={theme.colors.primary} />
+                    <Text style={styles.contactBtnText}>Ligar</Text>
+                  </Pressable>
 
-          {customer.type === 'cliente' && invoices.length > 0 && (
-            <View style={styles.summaryCard}>
-              <Text style={styles.summaryLabel}>Total comprado</Text>
-              <Text style={styles.summaryValue}>{totalSpent.toLocaleString('pt-AO')} Kz</Text>
+                  <Pressable style={styles.contactBtn} onPress={handleMessage}>
+                    <MessageSquare size={18} color={theme.colors.tertiary} />
+                    <Text style={styles.contactBtnText}>WhatsApp</Text>
+                  </Pressable>
+                </View>
+              ) : null}
             </View>
-          )}
 
-          <Text style={styles.historyTitle}>
-            {customer.type === 'cliente' ? 'Faturas' : 'Histórico'}
-          </Text>
+            {/* 3. Form de Edição */}
+            <View style={styles.formCard}>
+              <View style={styles.inputGroup}>
+                <Text style={styles.label}>Nome</Text>
+                <TextInput
+                  style={styles.input}
+                  value={name}
+                  onChangeText={setName}
+                  onBlur={handleSave}
+                  placeholder="Nome do contacto"
+                  placeholderTextColor={theme.colors.outline}
+                />
+              </View>
 
-          {invoices.length === 0 && (
-            <Text style={styles.emptyHistory}>Ainda sem faturas registadas</Text>
-          )}
-        </>
-      }
-      renderItem={({ item }) => (
-        <Pressable style={styles.invoiceRow} onPress={() => router.push(`/(tabs)/faturas/${item.id}`)}>
-          <FileText color="#8A8A8A" size={16} />
-          <View style={styles.invoiceInfo}>
-            <Text style={styles.invoiceNumber}>Fatura #{item.number}</Text>
-            <Text style={styles.invoiceDate}>
-              {new Date(item.createdAt).toLocaleDateString('pt-AO', { day: '2-digit', month: 'short' })}
+              <View style={styles.inputGroup}>
+                <Text style={styles.label}>Telefone</Text>
+                <TextInput
+                  style={styles.input}
+                  value={phone}
+                  onChangeText={setPhone}
+                  onBlur={handleSave}
+                  keyboardType="phone-pad"
+                  placeholder="9XX XXX XXX"
+                  placeholderTextColor={theme.colors.outline}
+                />
+              </View>
+            </View>
+
+            {!isCliente && (
+              <View style={styles.formCard}>
+                <View style={styles.sectionHeaderRow}>
+                  <Text style={styles.label}>Produtos que Fornece</Text>
+                  <Pressable style={styles.linkProductBtn} onPress={openProductPicker}>
+                    <Plus size={16} color={theme.colors.primary} />
+                    <Text style={styles.linkProductBtnText}>Vincular</Text>
+                  </Pressable>
+                </View>
+
+                {linkedProducts.length === 0 ? (
+                  <Text style={styles.emptyText}>Nenhum produto vinculado ainda</Text>
+                ) : (
+                  linkedProducts.map((p) => (
+                    <View key={p.id} style={styles.linkedProductRow}>
+                      {p.photoUri ? (
+                        <Image source={{ uri: p.photoUri }} style={styles.linkedProductThumb} />
+                      ) : (
+                        <View style={styles.linkedProductThumbPlaceholder}>
+                          <Package size={16} color={theme.colors.outline} />
+                        </View>
+                      )}
+                      <Text style={styles.linkedProductName}>{p.name}</Text>
+                      <Pressable onPress={() => handleUnlinkProduct(p.id)} hitSlop={8}>
+                        <X size={16} color={theme.colors.error} />
+                      </Pressable>
+                    </View>
+                  ))
+                )}
+              </View>
+            )}
+
+            {/* 4. Resumo de Vendas/Compras */}
+            {isCliente && invoices.length > 0 && (
+              <View style={styles.summaryCard}>
+                <Text style={styles.summaryLabel}>Total Acumulado em Compras</Text>
+                <Text style={styles.summaryValue}>
+                  Kz {totalSpent.toLocaleString('pt-AO')}
+                </Text>
+              </View>
+            )}
+
+            {/* 5. Título da Seção do Histórico */}
+            <Text style={styles.sectionTitle}>
+              {isCliente ? 'Faturas Emitidas' : 'Histórico de Compras'}
             </Text>
+
+            {invoices.length === 0 && (
+              <View style={styles.emptyBox}>
+                <FileText size={32} color={theme.colors.outline} />
+                <Text style={styles.emptyText}>Nenhum registo associado ainda</Text>
+              </View>
+            )}
+          </>
+        }
+        renderItem={({ item }) => (
+          <Pressable
+            style={styles.invoiceCard}
+            onPress={() => router.push(`/(tabs)/faturas/${item.id}`)}
+          >
+            <View style={styles.invoiceLeft}>
+              <View style={styles.iconCircle}>
+                <FileText color={theme.colors.primary} size={18} />
+              </View>
+              <View>
+                <Text style={styles.invoiceNumber}>Fatura #{item.number}</Text>
+                <Text style={styles.invoiceDate}>
+                  {new Date(item.createdAt).toLocaleDateString('pt-AO', {
+                    day: '2-digit',
+                    month: 'short',
+                    year: 'numeric',
+                  })}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.invoiceRight}>
+              <Text style={styles.invoiceTotal}>
+                Kz {item.total.toLocaleString('pt-AO')}
+              </Text>
+              <ChevronRight size={16} color={theme.colors.outline} />
+            </View>
+          </Pressable>
+        )}
+        ListFooterComponent={
+          <View style={styles.footerActions}>
+            <Pressable
+              style={[styles.saveBtn, !name.trim() && styles.saveBtnDisabled]}
+              onPress={async () => {
+                await handleSave();
+                router.back();
+              }}
+              disabled={!name.trim() || saving}
+            >
+              <Text style={styles.saveBtnText}>
+                {saving ? 'A guardar...' : 'Guardar Alterações'}
+              </Text>
+              <Check size={18} color={theme.colors.onPrimary} />
+            </Pressable>
           </View>
-          <Text style={styles.invoiceTotal}>{item.total.toLocaleString('pt-AO')} Kz</Text>
+        }
+      />
+
+      <Modal visible={showProductPicker} transparent animationType="slide">
+        <Pressable style={styles.pickerOverlay} onPress={() => setShowProductPicker(false)}>
+          <Pressable style={styles.pickerBox} onPress={() => { }}>
+            <Text style={styles.pickerTitle}>Vincular Produto</Text>
+
+            {availableProducts.length === 0 ? (
+              <Text style={styles.emptyText}>Todos os produtos já estão vinculados a este fornecedor.</Text>
+            ) : (
+              <FlatList
+                keyboardShouldPersistTaps="handled"
+                data={availableProducts}
+                keyExtractor={(item) => item.id}
+                style={{ maxHeight: 320 }}
+                renderItem={({ item }) => (
+                  <Pressable style={styles.pickerRow} onPress={() => handleLinkProduct(item.id)}>
+                    <Text style={styles.pickerRowText}>{item.name}</Text>
+                  </Pressable>
+                )}
+              />
+            )}
+
+            <Pressable style={styles.pickerClose} onPress={() => setShowProductPicker(false)}>
+              <Text style={styles.pickerCloseText}>Fechar</Text>
+            </Pressable>
+          </Pressable>
         </Pressable>
-      )}
-      ListFooterComponent={
-        <View>
-          <Pressable style={[styles.btn, !name.trim() && styles.btnDisabled]} onPress={() => router.back()} disabled={!name.trim() || saving}>
-                  <Text style={styles.btnText}>{saving ? 'A salvar...' : 'Salvar'}</Text>
-                </Pressable>
-        <Pressable style={styles.deleteBtn} onPress={handleDelete}>
-          <Trash2 color={COLORS.danger} size={16} />
-          <Text style={styles.deleteBtnText}>Remover</Text>
-        </Pressable>
-        </View>
-      }
-    />
+      </Modal>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.background },
-  content: { padding: 20, gap: 6 },
-  badge: { backgroundColor: COLORS.primary, borderRadius: 8, paddingVertical: 4, paddingHorizontal: 10, alignSelf: 'flex-start', marginBottom: 12 },
-  badgeFornecedor: { backgroundColor: COLORS.danger },
-  badgeText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600' },
-  label: { color: '#8A8A8A', fontSize: 13, marginTop: 14, marginBottom: 6 },
-  input: { backgroundColor: COLORS.surface, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 14, fontSize: 16, color: '#FFFFFF' },
-  summaryCard: { backgroundColor: COLORS.surface, borderRadius: 12, padding: 16, marginTop: 20 },
-  summaryLabel: { color: '#8A8A8A', fontSize: 13 },
-  summaryValue: { color: '#FFFFFF', fontSize: 22, fontWeight: '700', marginTop: 4 },
-  historyTitle: { color: '#8A8A8A', fontSize: 13, marginTop: 24, marginBottom: 8 },
-  emptyHistory: { color: '#8A8A8A', fontSize: 13, fontStyle: 'italic' },
-  invoiceRow: { backgroundColor: COLORS.surface, borderRadius: 12, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
-  invoiceInfo: { flex: 1 },
-  invoiceNumber: { color: '#FFFFFF', fontSize: 14, fontWeight: '500' },
-  invoiceDate: { color: '#8A8A8A', fontSize: 12, marginTop: 2 },
-  invoiceTotal: { color: COLORS.primary, fontSize: 14, fontWeight: '700' },
-  deleteBtn: { flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', paddingVertical: 16, marginTop: 12 },
-  deleteBtnText: { color: COLORS.danger, fontSize: 14, fontWeight: '600' },
-  btn: { backgroundColor: COLORS.primary, borderRadius: 12, paddingVertical: 16, alignItems: 'center', marginTop: 28 },
-  btnDisabled: { backgroundColor: COLORS.surface },
-  btnText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
+  container: {
+    flex: 1,
+    backgroundColor: theme.colors.background,
+  },
+  centered: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: theme.colors.background,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: theme.spacing.marginMobile,
+    paddingTop: theme.spacing.stackLg,
+    paddingBottom: theme.spacing.stackMd,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.surfaceContainer,
+  },
+  backBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: theme.rounded.full,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  headerTitle: {
+    ...theme.typography.headlineMd,
+    color: theme.colors.onBackground,
+  },
+  deleteHeaderBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: theme.rounded.full,
+    backgroundColor: theme.colors.errorContainer,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  content: {
+    paddingHorizontal: theme.spacing.marginMobile,
+    paddingTop: theme.spacing.stackLg,
+    paddingBottom: 60,
+  },
+  profileCard: {
+    alignItems: 'center',
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    borderRadius: theme.rounded.lg,
+    padding: theme.spacing.stackLg,
+    marginBottom: theme.spacing.stackLg,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  avatarWrapper: {
+    alignItems: 'center',
+    marginBottom: theme.spacing.stackMd,
+  },
+  avatarCircle: {
+    width: 72,
+    height: 72,
+    borderRadius: theme.rounded.full,
+    backgroundColor: theme.colors.primary,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  avatarCircleFornecedor: {
+    backgroundColor: theme.colors.tertiary,
+  },
+  badgeType: {
+    backgroundColor: theme.colors.surfaceContainerHigh,
+    paddingHorizontal: 10,
+    paddingVertical: 2,
+    borderRadius: theme.rounded.full,
+    marginTop: -10,
+  },
+  badgeTypeText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 11,
+  },
+  quickContactRow: {
+    flexDirection: 'row',
+    gap: theme.spacing.stackMd,
+    width: '100%',
+    marginTop: theme.spacing.stackSm,
+  },
+  contactBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: theme.rounded.default,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  contactBtnText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onBackground,
+    fontSize: 13,
+  },
+  formCard: {
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    borderRadius: theme.rounded.lg,
+    padding: theme.spacing.stackLg,
+    marginBottom: theme.spacing.stackLg,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  inputGroup: {
+    marginBottom: theme.spacing.stackMd,
+  },
+  label: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onBackground,
+    marginBottom: theme.spacing.stackSm,
+  },
+  input: {
+    ...theme.typography.bodyLg,
+    color: theme.colors.onBackground,
+    backgroundColor: theme.colors.surfaceContainer,
+    borderRadius: theme.rounded.default,
+    paddingHorizontal: theme.spacing.stackMd,
+    height: 52,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  summaryCard: {
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    borderRadius: theme.rounded.lg,
+    padding: theme.spacing.stackLg,
+    marginBottom: theme.spacing.stackLg,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  summaryLabel: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 13,
+  },
+  summaryValue: {
+    ...theme.typography.displayCurrency,
+    color: theme.colors.primary,
+    fontSize: 28,
+    marginTop: 4,
+  },
+  sectionTitle: {
+    ...theme.typography.headlineMd,
+    color: theme.colors.onBackground,
+    marginBottom: theme.spacing.stackMd,
+  },
+  emptyBox: {
+    paddingVertical: 32,
+    alignItems: 'center',
+    gap: theme.spacing.stackSm,
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    borderRadius: theme.rounded.md,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+    marginBottom: theme.spacing.stackLg,
+  },
+
+  invoiceCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    borderRadius: theme.rounded.md,
+    padding: theme.spacing.stackMd,
+    marginBottom: theme.spacing.stackSm,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  invoiceLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.stackMd,
+  },
+  iconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: theme.rounded.full,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  invoiceNumber: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onBackground,
+  },
+  invoiceDate: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 12,
+  },
+  invoiceRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  invoiceTotal: {
+    ...theme.typography.labelBold,
+    color: theme.colors.primary,
+    fontSize: 15,
+  },
+  footerActions: {
+    marginTop: theme.spacing.stackLg,
+  },
+  saveBtn: {
+    height: 56, // Fat-Finger
+    backgroundColor: theme.colors.primary,
+    borderRadius: theme.rounded.full,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: theme.spacing.stackSm,
+  },
+  saveBtnDisabled: {
+    backgroundColor: theme.colors.surfaceContainerHigh,
+  },
+  saveBtnText: {
+    ...theme.typography.mobileAction,
+    color: theme.colors.onPrimary,
+  },
+  sectionHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
+  linkProductBtn: { flexDirection: 'row', gap: 4, alignItems: 'center' },
+  linkProductBtnText: { color: theme.colors.primary, fontSize: 13, fontWeight: '600' },
+  linkedProductRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: theme.colors.outlineVariant },
+  linkedProductThumb: { width: 32, height: 32, borderRadius: 8 },
+  linkedProductThumbPlaceholder: { width: 32, height: 32, borderRadius: 8, backgroundColor: theme.colors.surfaceContainer, alignItems: 'center', justifyContent: 'center' },
+  linkedProductName: { flex: 1, color: theme.colors.onSurface, fontSize: 14 },
+  pickerOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+  },
+  pickerBox: {
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 20,
+    maxHeight: '75%',
+  },
+  pickerTitle: {
+    color: theme.colors.onSurface,
+    fontSize: 16,
+    fontWeight: '700',
+    marginBottom: 12,
+  },
+  pickerRow: {
+    paddingVertical: 14,
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.outlineVariant,
+  },
+  pickerRowText: {
+    color: theme.colors.onSurface,
+    fontSize: 15,
+  },
+  pickerClose: {
+    paddingVertical: 14,
+    alignItems: 'center',
+    marginTop: 8,
+  },
+  pickerCloseText: {
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  emptyText: {
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 13,
+    fontStyle: 'italic',
+    paddingVertical: 12,
+  },
 });

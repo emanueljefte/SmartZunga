@@ -1,50 +1,14 @@
-Português Aceitado em Angola
-
-As telas principais estão guardando as telas das suas filhas quando voltadas a acessa-los
-Um outro termo para Recompensa
-Uma ferramenta de Design como Stitch da Google para novos design UI/UX mas com medo de que alguns dos pedidos desfaçam o que já temos nas telas
-Melhorar as cores do sistema
 
 
 Home
--Adicionar mais colunas
+-Ultimas Movimentações, porque também não é apenas do dia!!!
 
 Fatura
--Exportação/Partilha PDF
--Opção de criar Clientes
--Opção de criar produto
--Como exatamente o Cliente contraí uma dívida?
--Opção de criar fatura por voz
+-Não foi possivel guardar fatura. Não encontrado procura outro ficheiro
 
-Estoque
--Editar um produto mas não o seu stock
--Não merece a opção de eliminar?
--Na Entrada/Saída do Estoque, como se contabiliza? Se Entrada é compra com qual valor é pago. Qual as justificativas da Saída? É venda? Onde está o registo disso?
-- Vincular Fornecedor ao Produto, caso não tenha fornecedor opção de criar
--Termo simples para as unidades
--Se a unidade do produto não for 'unidade', como exatamente o campo de pagamento por unidade se aplica neles?
+PIN
+-Remover PIN
 
-Gastos
--Termos simples
--Aumentar as categorias
--Onde o 'Retirada para casa' desconta?
--Quando Recompensa é categoria Kixikila, em qual kixikila exatamente será descontado? Ou estamos falando kixikila organizado por outra pessoa?
+Notificações
+-Nunca vi uma notificação 
 
-Cliente/Fornecedor
--Regex dos Campos, telefone apenas nove digitos e começar com 9
--Para o fornecedor, se tiver produtos cadastrados, opção de vincular
-
-Poupança
--Quando levantado para onde vai? Já é retirado ou é apenas informativo de quanto se deve retirar
-
-Kixikila
--Termos simples
-- Temos notificação para recebimento das quotas? Quanto tempo faz exatamento até o recebimento?
--Porque o nome da Zungueira não é pego automaticamente?😅
--Se for apenas para confirmar que pagou então o registo da Kixikila é só ilustração?
--Se for o 'Tu' a registar que pagou de onde exatamente é descontado?
--Ao confirmar que recebi então, nada na realidade foi descontado? E nos Gastos o Valor é Zero.
-
-Relatorios
--Grafico do dia e 30 dia
--Não só gastos, mas tambem Recompensa por categoria

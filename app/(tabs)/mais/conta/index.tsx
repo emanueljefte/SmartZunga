@@ -1,106 +1,439 @@
-import { ScreenHeader } from '@/src/components/ScreenHeader';
-import { COLORS } from '@/src/constants/colors';
-import { getAuthState, logoutAccount, type AuthState } from '@/src/repositories/auth.repository';
+import { AvatarInitials } from '@/src/components/AvatarInitials';
+import { theme } from '@/src/constants/theme';
+import { AuthState, getAuthState, logoutAccount } from '@/src/services/auth.service';
+import { runFullSync } from '@/src/sync/sync-engine';
 import { router, useFocusEffect } from 'expo-router';
-import { Cloud, CloudOff, LogOut, RefreshCw } from 'lucide-react-native';
+import {
+  ArrowLeft,
+  Cloud,
+  CloudOff,
+  LogOut,
+  RefreshCw,
+  ShieldCheck
+} from 'lucide-react-native';
 import { useCallback, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View
+} from 'react-native';
+
+const EMPTY_AUTH: AuthState = { hasAccount: false, name: null, phone: null, lastSyncedAt: null, pendingChanges: 0 };
 
 export default function Conta() {
-  const [auth, setAuth] = useState<AuthState>({ hasAccount: false, email: null });
+  const [auth, setAuth] = useState<AuthState>(EMPTY_AUTH);
+  const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
-      getAuthState().then(setAuth);
+      getAuthState().then((a) => {
+        setAuth(a);
+        setLoading(false);
+      });
     }, [])
   );
 
   async function handleSync() {
-    setSyncing(true);
-    // TODO: chamar o sync engine real quando existir
-    await new Promise((r) => setTimeout(r, 800));
-    setSyncing(false);
-    Alert.alert('Sincronização', 'Ainda não está disponível — chega em breve.');
+  setSyncing(true);
+  const result = await runFullSync();
+  setSyncing(false);
+
+  if (!result.success) {
+    Alert.alert('Sincronização', result.error ?? `${result.failed} alterações falharam ao sincronizar.`);
+  } else {
+    Alert.alert('Sincronização', `${result.pushed} alterações enviadas com sucesso.`);
   }
 
+  const updated = await getAuthState();
+  setAuth(updated);
+}
+
   function handleLogout() {
-    Alert.alert('Sair', 'Os teus dados continuam guardados neste telemóvel.', [
+    Alert.alert('Sair da Conta', 'Os teus dados continuam guardados neste telemóvel.', [
       { text: 'Cancelar', style: 'cancel' },
       {
         text: 'Sair',
         style: 'destructive',
         onPress: async () => {
           await logoutAccount();
-          setAuth({ hasAccount: false, email: null });
+          setAuth(EMPTY_AUTH);
         },
       },
     ]);
   }
 
+  if (loading) {
+    return (
+      <View style={styles.centered}>
+        <ActivityIndicator size="large" color={theme.colors.primary} />
+      </View>
+    );
+  }
+
   if (!auth.hasAccount) {
     return (
       <View style={styles.container}>
-        <ScreenHeader title='Conta cloud' />
-        <View style={styles.emptyState}>
-          <CloudOff color="#8A8A8A" size={48} />
-          <Text style={styles.emptyTitle}>Sem conta cloud</Text>
-          <Text style={styles.emptyText}>
-            Cria uma conta para guardar uma cópia dos teus dados online e nunca os perderes se
-            trocares de telemóvel.
-          </Text>
+        <View style={styles.header}>
+          <Pressable style={styles.backBtn} onPress={() => router.back()} hitSlop={12}>
+            <ArrowLeft size={22} color={theme.colors.onBackground} />
+          </Pressable>
+          <View>
+            <Text style={styles.headerTitle}>Conta Cloud</Text>
+            <Text style={styles.headerSubtitle}>Garante o backup automático dos teus dados.</Text>
+          </View>
+          <View style={{ width: 20 }} />
         </View>
 
-        <Pressable style={styles.primaryBtn} onPress={() => router.push('/(tabs)/mais/conta/register')}>
-          <Text style={styles.primaryBtnText}>Criar conta</Text>
-        </Pressable>
-        <Pressable style={styles.secondaryBtn} onPress={() => router.push('/(tabs)/mais/conta/login')}>
-          <Text style={styles.secondaryBtnText}>Já tenho conta</Text>
-        </Pressable>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+          <View style={styles.emptyCard}>
+            <View style={styles.emptyIconCircle}>
+              <CloudOff color={theme.colors.outline} size={40} />
+            </View>
+            <Text style={styles.emptyTitle}>Sem Conta Conectada</Text>
+            <Text style={styles.emptyText}>
+              Cria uma conta para guardar o teu nome e telefone neste telemóvel. A sincronização com a nuvem estará disponível numa próxima atualização.
+            </Text>
+          </View>
+
+          <View style={styles.actionButtonsGap}>
+            <Pressable style={styles.primaryBtn} onPress={() => router.push('/(tabs)/mais/conta/register')}>
+              <Text style={styles.primaryBtnText}>Criar Nova Conta</Text>
+            </Pressable>
+            <Pressable style={styles.secondaryBtn} onPress={() => router.push('/(tabs)/mais/conta/login')}>
+              <Text style={styles.secondaryBtnText}>Já Tenho Uma Conta</Text>
+            </Pressable>
+          </View>
+        </ScrollView>
       </View>
     );
   }
 
   return (
     <View style={styles.container}>
-      <View style={styles.connectedState}>
-        <Cloud color={COLORS.primary} size={48} />
-        <Text style={styles.emptyTitle}>Conta conectada</Text>
-        <Text style={styles.emailText}>{auth.email}</Text>
+      <View style={styles.header}>
+        <Pressable style={styles.backBtn} onPress={() => router.back()} hitSlop={12}>
+          <ArrowLeft size={22} color={theme.colors.onBackground} />
+        </Pressable>
+        <View>
+          <Text style={styles.headerTitle}>Conta</Text>
+          <Text style={styles.headerSubtitle}>Gere o teu perfil neste telemóvel.</Text>
+        </View>
+        <View style={{ width: 20 }} />
       </View>
 
-      <Pressable style={styles.primaryBtn} onPress={handleSync} disabled={syncing}>
-        <RefreshCw color="#FFFFFF" size={18} />
-        <Text style={styles.primaryBtnText}>{syncing ? 'A sincronizar...' : 'Sincronizar agora'}</Text>
-      </Pressable>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <View style={styles.userCard}>
+          <AvatarInitials name={auth.name ?? 'U'} size={56} />
+          <View style={styles.userInfo}>
+            <Text style={styles.userName}>{auth.name || 'Utilizador'}</Text>
+            <Text style={styles.userPhone}>{auth.phone}</Text>
+          </View>
+        </View>
 
-      <Pressable style={styles.dangerBtn} onPress={handleLogout}>
-        <LogOut color={COLORS.danger} size={18} />
-        <Text style={styles.dangerBtnText}>Sair</Text>
-      </Pressable>
+        <View style={styles.card}>
+          <View style={styles.cardHeader}>
+            <View style={styles.cardHeaderTitleRow}>
+              <RefreshCw size={18} color={theme.colors.primary} />
+              <Text style={styles.cardTitle}>Sincronização</Text>
+            </View>
+            <Cloud size={20} color={theme.colors.primary} />
+          </View>
+
+          <View style={styles.syncStatusBody}>
+            <Text style={styles.syncLabel}>Última sincronização:</Text>
+            <Text style={styles.syncTimeText}>
+              {auth.lastSyncedAt ? new Date(auth.lastSyncedAt).toLocaleString('pt-AO') : 'Nunca'}
+            </Text>
+          </View>
+
+          {auth.pendingChanges > 0 && (
+            <Text style={styles.pendingText}>
+              {auth.pendingChanges} {auth.pendingChanges === 1 ? 'alteração' : 'alterações'} por enviar
+            </Text>
+          )}
+
+          <Pressable style={[styles.syncBtn, syncing && styles.syncBtnDisabled]} onPress={handleSync} disabled={syncing}>
+            {syncing ? (
+              <ActivityIndicator color={theme.colors.onPrimary} size="small" />
+            ) : (
+              <>
+                <RefreshCw size={18} color={theme.colors.onPrimary} />
+                <Text style={styles.syncBtnText}>Sincronizar Agora</Text>
+              </>
+            )}
+          </Pressable>
+        </View>
+
+        <View style={styles.card}>
+          <View style={styles.cardHeaderTitleRow}>
+            <ShieldCheck size={20} color={theme.colors.primary} />
+            <Text style={styles.securityTitle}>Os teus dados</Text>
+          </View>
+          <Text style={styles.securityText}>
+            Vendas, stock e caderneta ficam guardados neste telemóvel, protegidos pelo teu PIN de conta.
+          </Text>
+        </View>
+
+        <Pressable style={styles.logoutBtn} onPress={handleLogout}>
+          <LogOut size={18} color={theme.colors.onBackground} />
+          <Text style={styles.logoutBtnText}>Sair da Conta</Text>
+        </Pressable>
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.background, padding: 20, justifyContent: 'space-between' },
-  emptyState: { alignItems: 'center', gap: 10,},
-  connectedState: { alignItems: 'center', gap: 6, marginTop: 60 },
-  emptyTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '600', marginTop: 8 },
-  emptyText: { color: '#8A8A8A', fontSize: 14, textAlign: 'center', paddingHorizontal: 20, marginTop: 4 },
-  emailText: { color: '#8A8A8A', fontSize: 14 },
-  primaryBtn: {
-    flexDirection: 'row',
-    gap: 8,
-    backgroundColor: COLORS.primary,
-    borderRadius: 12,
-    paddingVertical: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
+  centered: { flex: 1, backgroundColor: theme.colors.background, alignItems: 'center', justifyContent: 'center' },
+  pendingText: { color: theme.colors.tertiary, fontSize: 12, fontWeight: '600', marginTop: 6 },
+  container: {
+    flex: 1,
+    backgroundColor: theme.colors.background,
   },
-  primaryBtnText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
-  secondaryBtn: { paddingVertical: 14, alignItems: 'center', marginTop: 8 },
-  secondaryBtnText: { color: '#8A8A8A', fontSize: 14, fontWeight: '600' },
-  dangerBtn: { flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', paddingVertical: 14 },
-  dangerBtnText: { color: COLORS.danger, fontSize: 14, fontWeight: '600' },
+  header: {
+    paddingHorizontal: theme.spacing.marginMobile,
+    paddingTop: theme.spacing.stackLg,
+    paddingBottom: theme.spacing.stackMd,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between'
+  },
+  backBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: theme.rounded.full,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  headerTitle: {
+    ...theme.typography.headlineLg,
+    color: theme.colors.onBackground,
+    fontSize: 26,
+    fontWeight: '800',
+  },
+  headerSubtitle: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 14,
+    marginTop: 2,
+  },
+  content: {
+    paddingHorizontal: theme.spacing.marginMobile,
+    paddingBottom: 40,
+    gap: theme.spacing.stackLg,
+  },
+  userCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    borderRadius: theme.rounded.lg,
+    padding: theme.spacing.stackLg,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+    gap: theme.spacing.stackMd,
+  },
+  avatarImage: {
+    width: 60,
+    height: 60,
+    borderRadius: theme.rounded.full,
+  },
+  avatarPlaceholder: {
+    width: 60,
+    height: 60,
+    borderRadius: theme.rounded.full,
+    backgroundColor: theme.colors.surfaceContainerHigh,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  avatarText: {
+    ...theme.typography.headlineLg,
+    color: theme.colors.primary,
+  },
+  userInfo: {
+    flex: 1,
+  },
+  userName: {
+    ...theme.typography.headlineMd,
+    color: theme.colors.onBackground,
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  userPhone: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 14,
+    marginTop: 2,
+  },
+  verifiedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.surfaceContainerLow,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: theme.rounded.full,
+    gap: 4,
+    alignSelf: 'flex-start',
+    marginTop: 8,
+  },
+  verifiedText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.primary,
+    fontSize: 11,
+  },
+  card: {
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    borderRadius: theme.rounded.lg,
+    padding: theme.spacing.stackLg,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: theme.spacing.stackMd,
+  },
+  cardHeaderTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.stackSm,
+  },
+  cardTitle: {
+    ...theme.typography.headlineMd,
+    color: theme.colors.onBackground,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  syncStatusBody: {
+    alignItems: 'center',
+    marginVertical: theme.spacing.stackMd,
+  },
+  syncLabel: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 14,
+  },
+  syncTimeText: {
+    ...theme.typography.headlineLg,
+    color: theme.colors.primary,
+    fontSize: 22,
+    fontWeight: '800',
+    marginTop: 4,
+  },
+  syncBtn: {
+    height: 52, // Fat-Finger Friendly
+    backgroundColor: theme.colors.primary,
+    borderRadius: theme.rounded.default,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: theme.spacing.stackSm,
+  },
+  syncBtnDisabled: {
+    opacity: 0.6,
+  },
+  syncBtnText: {
+    ...theme.typography.mobileAction,
+    color: theme.colors.onPrimary,
+    fontSize: 15,
+  },
+  securityTitle: {
+    ...theme.typography.headlineMd,
+    color: theme.colors.primary,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  securityText: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 14,
+    lineHeight: 20,
+    marginTop: theme.spacing.stackSm,
+  },
+  securityTextBold: {
+    fontWeight: '700',
+    color: theme.colors.onBackground,
+  },
+  logoutBtn: {
+    height: 52,
+    borderRadius: theme.rounded.default,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    marginTop: theme.spacing.stackSm,
+  },
+  logoutBtnText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onBackground,
+    fontSize: 15,
+  },
+  emptyCard: {
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    borderRadius: theme.rounded.lg,
+    padding: theme.spacing.stackLg,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  emptyIconCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: theme.rounded.full,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: theme.spacing.stackMd,
+  },
+  emptyTitle: {
+    ...theme.typography.headlineMd,
+    color: theme.colors.onBackground,
+    fontSize: 18,
+    marginBottom: theme.spacing.stackSm,
+  },
+  emptyText: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    textAlign: 'center',
+    lineHeight: 20,
+  },
+  actionButtonsGap: {
+    gap: theme.spacing.stackMd,
+  },
+  primaryBtn: {
+    height: 56,
+    backgroundColor: theme.colors.primary,
+    borderRadius: theme.rounded.full,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  primaryBtnText: {
+    ...theme.typography.mobileAction,
+    color: theme.colors.onPrimary,
+  },
+  secondaryBtn: {
+    height: 56,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    borderRadius: theme.rounded.full,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  secondaryBtnText: {
+    ...theme.typography.mobileAction,
+    color: theme.colors.onBackground,
+  },
 });

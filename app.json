@@ -8,7 +8,11 @@
     "scheme": "smartzunga",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSSpeechRecognitionUsageDescription": "Permite que o SmartZunga entenda o que dizes.",
+        "NSMicrophoneUsageDescription": "Permite que o SmartZunga ouça a tua voz para registares mais rápido."
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -17,7 +21,11 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ],
+      "package": "com.emanuel_jebs.SmartZunga"
     },
     "web": {
       "bundler": "metro",
@@ -31,15 +39,29 @@
         {
           "image": "./assets/images/splash-icon.png",
           "resizeMode": "contain",
-          "backgroundColor": "#ffffff"
+          "backgroundColor": "#fcf9f8"
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Permite que o SmartZunga ouça a tua voz para registares mais rápido.",
+          "speechRecognitionPermission": "Permite que o SmartZunga entenda o que dizes."
         }
       ],
       "expo-sqlite",
       "expo-secure-store",
-      "@react-native-voice/voice"
+      "expo-sharing",
+      "expo-build-properties"
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "144ca037-0c82-4904-b053-6b2dd9c7e3f2"
+      }
     }
   }
 }

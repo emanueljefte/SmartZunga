@@ -1,5 +1,6 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
+import { markTrustedSystemTransition } from './security.service';
 
 const photosDir = new Directory(Paths.document, 'products');
 
@@ -9,10 +10,15 @@ async function ensureDir() {
   }
 }
 
-async function saveToAppStorage(tempUri: string, productId: string): Promise<string> {
+export async function saveToAppStorage(tempUri: string, productId: string): Promise<string> {
   await ensureDir();
-  const sourceFile = new File(tempUri);
   const destFile = new File(photosDir, `${productId}.jpg`);
+
+  if (destFile.exists) {
+    destFile.delete(); // apaga a foto antiga antes de gravar a nova
+  }
+  
+  const sourceFile = new File(tempUri);
   sourceFile.copy(destFile);
   return destFile.uri;
 }
@@ -21,6 +27,7 @@ async function saveToAppStorage(tempUri: string, productId: string): Promise<str
 // baixa e pouco espaço de armazenamento são a realidade deste público,
 // não precisamos de foto em alta resolução para um catálogo de produto.
 export async function takePhoto(productId: string): Promise<string | null> {
+  markTrustedSystemTransition();
   const { status } = await ImagePicker.requestCameraPermissionsAsync();
   if (status !== 'granted') return null;
 
@@ -35,6 +42,7 @@ export async function takePhoto(productId: string): Promise<string | null> {
 }
 
 export async function pickFromGallery(productId: string): Promise<string | null> {
+  markTrustedSystemTransition();
   const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
   if (status !== 'granted') return null;
 

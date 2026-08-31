@@ -1,8 +1,22 @@
-import { COLORS } from '@/src/constants/colors';
-import { completeOnboarding, saveBusinessInfo } from '@/src/repositories/settings.repository';
+import { DismissKeyboardView } from '@/src/components/DismissKeyboardView';
+import { theme } from '@/src/constants/theme';
+import { completeOnboarding, saveBusinessInfo, setAccountCreatedAt } from '@/src/repositories/settings.repository';
 import { router } from 'expo-router';
+import { ArrowRight } from 'lucide-react-native';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+
+const Icon = require('@/assets/images/icon.png')
 
 export default function Onboarding() {
   const [businessName, setBusinessName] = useState('');
@@ -15,99 +29,169 @@ export default function Onboarding() {
     if (!canContinue || saving) return;
 
     setSaving(true);
-    await saveBusinessInfo(businessName.trim(), ownerName.trim() || undefined);
-    await completeOnboarding();
-    router.replace('/(tabs)');
+    try {
+      await saveBusinessInfo(businessName.trim(), ownerName.trim() || undefined);
+      await setAccountCreatedAt(new Date());
+      await completeOnboarding();
+      router.replace('/(tabs)');
+    } catch (err) {
+      console.log(err);
+      setSaving(false);
+    }
   }
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <View style={styles.content}>
-        <Text style={styles.title}>Bem-vinda! 👋</Text>
-        <Text style={styles.subtitle}>Como se chama o teu negócio?</Text>
-
-        <TextInput
-          style={styles.input}
-          placeholder="Ex: Loja da Maria"
-          placeholderTextColor="#8A8A8A"
-          value={businessName}
-          onChangeText={setBusinessName}
-          autoFocus
-        />
-
-        <Text style={styles.subtitleSmall}>O teu nome (opcional)</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="Ex: Maria João"
-          placeholderTextColor="#8A8A8A"
-          value={ownerName}
-          onChangeText={setOwnerName}
-        />
-      </View>
-
-      <Pressable
-        style={[styles.button, !canContinue && styles.buttonDisabled]}
-        onPress={handleContinue}
-        disabled={!canContinue || saving}
+    <DismissKeyboardView>
+      <KeyboardAvoidingView
+        style={styles.container}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <Text style={styles.buttonText}>{saving ? 'A guardar...' : 'Começar'}</Text>
-      </Pressable>
-    </KeyboardAvoidingView>
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.content}>
+            {/* Ícone de aceno superior */}
+            <View style={styles.badgeIcon}>
+              <Image source={Icon} style={{ objectFit: 'contain', width: 75 }} />
+            </View>
+
+            {/* Cabeçalho com vocabulário direto */}
+            <Text style={styles.title}>Bem-vinda ao SmartZunga</Text>
+            <Text style={styles.subtitle}>Vamos organizar o teu negócio rápido.</Text>
+
+            {/* Campo 1: Nome do Negócio */}
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>Nome do Negócio</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Ex: Banca da Maria"
+                placeholderTextColor={theme.colors.outline}
+                value={businessName}
+                onChangeText={setBusinessName}
+                autoFocus
+              />
+            </View>
+
+            {/* Campo 2: Seu Nome */}
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>O Teu Nome (Não é obrigatório)</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Como gostas de ser chamada?"
+                placeholderTextColor={theme.colors.outline}
+                value={ownerName}
+                onChangeText={setOwnerName}
+              />
+            </View>
+          </View>
+
+          {/* Botão de Ação Inferior (Fat-Finger Friendly - 56px de altura) */}
+          <Pressable
+            style={({ pressed }) => [
+              styles.button,
+              !canContinue && styles.buttonDisabled,
+              pressed && canContinue && styles.buttonPressed,
+            ]}
+            onPress={handleContinue}
+            disabled={!canContinue || saving}
+          >
+            <Text
+              style={[
+                styles.buttonText,
+                !canContinue && styles.buttonTextDisabled,
+              ]}
+            >
+              {saving ? 'A guardar...' : 'Começar Agora'}
+            </Text>
+            {!saving && (
+              <ArrowRight
+                size={20}
+                color={canContinue ? theme.colors.onPrimary : theme.colors.outline}
+              />
+            )}
+          </Pressable>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </DismissKeyboardView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.background,
+    backgroundColor: theme.colors.background,
+  },
+  scrollContent: {
+    flexGrow: 1,
     justifyContent: 'space-between',
-    padding: 24,
-    paddingTop: 80,
-    paddingBottom: 40,
+    paddingHorizontal: theme.spacing.marginMobile,
+    paddingTop: theme.spacing.stackLg * 2,
+    paddingBottom: theme.spacing.stackLg,
   },
   content: {
-    gap: 8,
+    flex: 1,
+  },
+  badgeIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: theme.rounded.full,
+    backgroundColor: theme.colors.primary,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: theme.spacing.stackMd,
   },
   title: {
-    fontSize: 28,
-    fontWeight: '700',
-    color: '#FFFFFF',
-    marginBottom: 4,
+    ...theme.typography.headlineLg,
+    color: theme.colors.onBackground,
+    marginBottom: theme.spacing.stackSm,
   },
   subtitle: {
-    fontSize: 16,
-    color: '#8A8A8A',
-    marginBottom: 12,
+    ...theme.typography.bodyLg,
+    color: theme.colors.onSurfaceVariant,
+    marginBottom: theme.spacing.stackLg * 1.5,
   },
-  subtitleSmall: {
-    fontSize: 14,
-    color: '#8A8A8A',
-    marginTop: 16,
-    marginBottom: 8,
+  inputGroup: {
+    marginBottom: theme.spacing.stackLg,
+  },
+  label: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onBackground,
+    marginBottom: theme.spacing.stackSm,
   },
   input: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    fontSize: 16,
-    color: '#FFFFFF',
+    ...theme.typography.bodyLg,
+    color: theme.colors.onBackground,
+    backgroundColor: theme.colors.surfaceContainer,
+    borderRadius: theme.rounded.default,
+    paddingHorizontal: theme.spacing.stackMd,
+    paddingVertical: theme.spacing.stackMd,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+    minHeight: theme.spacing.touchTargetMin,
   },
   button: {
-    backgroundColor: COLORS.primary,
-    borderRadius: 12,
-    paddingVertical: 16,
+    height: 56,
+    backgroundColor: theme.colors.primary,
+    borderRadius: theme.rounded.full,
+    flexDirection: 'row',
+    justifyContent: 'center',
     alignItems: 'center',
+    gap: theme.spacing.stackSm,
+    marginBottom: theme.spacing.touchTargetMin,
   },
   buttonDisabled: {
-    backgroundColor: COLORS.surface,
+    backgroundColor: theme.colors.surfaceContainerHigh,
+  },
+  buttonPressed: {
+    opacity: 0.9,
   },
   buttonText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '600',
+    ...theme.typography.mobileAction,
+    color: theme.colors.onPrimary,
+  },
+  buttonTextDisabled: {
+    color: theme.colors.outline,
   },
 });

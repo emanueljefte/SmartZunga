@@ -1,16 +1,19 @@
-// repositories/inventory.repository.ts
 import { eq, sql } from 'drizzle-orm';
 import type { ExpoSQLiteDatabase } from 'drizzle-orm/expo-sqlite';
 import { randomUUID } from 'expo-crypto';
 import { products, stockMovements } from '../db/schema';
+import { ExpenseRepository } from './expense.repository';
+import { ProductRepository } from './product.repository';
 import { enqueueSync } from './sync-queue.helper';
 
 type MovementInput = {
   productId: string;
   type: 'entrada' | 'saida' | 'ajuste';
   quantity: number;
+  reasonCategory?: string;
   reason?: string;
   relatedInvoiceId?: string;
+  unitCost?: number;
 };
 
 export class InventoryRepository {
@@ -18,12 +21,31 @@ export class InventoryRepository {
 
   async addMovement(data: MovementInput) {
     const id = randomUUID();
-    const record = { id, ...data };
+    let relatedExpenseId: string | undefined;
 
-    await this.db.insert(stockMovements).values(record);
-    await enqueueSync(this.db, 'stock_movements', id, 'insert', record);
+  // Compra de stock com valor informado: gera automaticamente um gasto
+  // (aparece em "Gastos do negócio") e atualiza o custo de referência do
+  // produto — sem isto, o lucro real e a poupança automática ficam
+  // sempre a calcular sobre um custo desatualizado.
+  if (data.type === 'entrada' && data.reasonCategory === 'compra' && data.unitCost && data.unitCost > 0) {
+    const totalCost = data.quantity * data.unitCost;
+    const expenseRepo = new ExpenseRepository(this.db);
+    relatedExpenseId = await expenseRepo.create({
+      type: 'gasto',
+      category: 'stock',
+      description: 'Compra de mercadoria',
+      amount: totalCost,
+    });
 
-    return id;
+    const productRepo = new ProductRepository(this.db);
+    await productRepo.update(data.productId, { costPrice: data.unitCost });
+  }
+
+  const record = { id, ...data, relatedExpenseId };
+  await this.db.insert(stockMovements).values(record);
+  await enqueueSync(this.db, 'stock_movements', id, 'insert', record);
+
+  return id;
   }
 
   async getCurrentStock(productId: string): Promise<number> {
@@ -97,6 +119,7 @@ export async function getProductsWithStock(db: ExpoSQLiteDatabase<any>) {
       name: products.name,
       unit: products.unit,
       salePrice: products.salePrice,
+      costPrice: products.costPrice,
       photoUri: products.photoUri,
       stock: sql<number>`
         COALESCE(SUM(

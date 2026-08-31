@@ -1,20 +1,34 @@
-import { ScreenHeader } from '@/src/components/ScreenHeader';
-import { COLORS } from '@/src/constants/colors';
+import { DismissKeyboardView } from '@/src/components/DismissKeyboardView';
+import { theme } from '@/src/constants/theme';
 import { db } from '@/src/db/client';
 import { CustomerRepository } from '@/src/repositories/customer.repository';
-import { router } from 'expo-router';
+import { formatAngolaPhone, isValidAngolaPhone } from '@/src/utils/validation';
+import { router, useLocalSearchParams } from 'expo-router';
+import { ArrowLeft, Check, Phone, Truck, User } from 'lucide-react-native';
 import { useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 
 const customerRepo = new CustomerRepository(db);
 
 export default function NovoClienteFornecedor() {
-  const [type, setType] = useState<'cliente' | 'fornecedor'>('cliente');
+  const { type: initialType } = useLocalSearchParams<{ type?: 'cliente' | 'fornecedor' }>();
+  const [type, setType] = useState<'cliente' | 'fornecedor'>(initialType ?? 'cliente');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const canSave = name.trim().length > 0;
+  const phoneError = phone.length > 0 && !isValidAngolaPhone(phone);
+  const canSave = name.trim().length > 0 && (phone.length === 0 || isValidAngolaPhone(phone));
 
   async function handleSave() {
     if (!canSave || saving) return;
@@ -24,71 +38,241 @@ export default function NovoClienteFornecedor() {
       await customerRepo.create({
         type,
         name: name.trim(),
-        phone: phone.trim() || undefined,
+        phone: phone.length > 0 ? phone.replace(/\D/g, '') : undefined,
       });
       router.back();
     } catch {
-      Alert.alert('Erro', 'Não foi possível guardar.');
+      Alert.alert('Erro', 'Não foi possível guardar o contacto.');
       setSaving(false);
     }
   }
+  function handlePhoneChange(text: string) {
+    setPhone(formatAngolaPhone(text));
+  }
 
   return (
-    <View style={styles.container}>
-      <ScreenHeader title='Registo Cliente/Fornecedor' />
-      <View style={styles.typeRow}>
-        <Pressable
-          style={[styles.typeChip, type === 'cliente' && styles.typeChipActive]}
-          onPress={() => setType('cliente')}
+    <DismissKeyboardView>
+      <KeyboardAvoidingView
+        style={styles.container}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        {/* 1. Header do Ecrã */}
+        <View style={styles.header}>
+          <Pressable style={styles.backBtn} onPress={() => router.back()} hitSlop={12}>
+            <ArrowLeft size={22} color={theme.colors.onBackground} />
+          </Pressable>
+          <Text style={styles.headerTitle}>Novo Contacto</Text>
+          <View style={{ width: 40 }} />
+        </View>
+
+        <ScrollView
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
-          <Text style={[styles.typeChipText, type === 'cliente' && styles.typeChipTextActive]}>Cliente</Text>
-        </Pressable>
-        <Pressable
-          style={[styles.typeChip, type === 'fornecedor' && styles.typeChipActiveFornecedor]}
-          onPress={() => setType('fornecedor')}
-        >
-          <Text style={[styles.typeChipText, type === 'fornecedor' && styles.typeChipTextActive]}>Fornecedor</Text>
-        </Pressable>
-      </View>
+          {/* 2. Selector de Tipo (Cliente / Fornecedor) */}
+          <Text style={styles.label}>Tipo de Contacto</Text>
+          <View style={styles.typeRow}>
+            <Pressable
+              style={[styles.typeChip, type === 'cliente' && styles.typeChipActiveCliente]}
+              onPress={() => setType('cliente')}
+            >
+              <User
+                size={18}
+                color={type === 'cliente' ? theme.colors.onPrimary : theme.colors.onSurfaceVariant}
+              />
+              <Text style={[styles.typeChipText, type === 'cliente' && styles.typeChipTextActive]}>
+                Cliente
+              </Text>
+            </Pressable>
 
-      <Text style={styles.label}>Nome</Text>
-      <TextInput
-        style={styles.input}
-        placeholder="Ex: João Manuel"
-        placeholderTextColor="#8A8A8A"
-        value={name}
-        onChangeText={setName}
-        autoFocus
-      />
+            <Pressable
+              style={[styles.typeChip, type === 'fornecedor' && styles.typeChipActiveFornecedor]}
+              onPress={() => setType('fornecedor')}
+            >
+              <Truck
+                size={18}
+                color={type === 'fornecedor' ? theme.colors.onPrimary : theme.colors.onSurfaceVariant}
+              />
+              <Text style={[styles.typeChipText, type === 'fornecedor' && styles.typeChipTextActive]}>
+                Fornecedor
+              </Text>
+            </Pressable>
+          </View>
 
-      <Text style={styles.label}>Telefone (opcional)</Text>
-      <TextInput
-        style={styles.input}
-        placeholder="9XX XXX XXX"
-        placeholderTextColor="#8A8A8A"
-        keyboardType="phone-pad"
-        value={phone}
-        onChangeText={setPhone}
-      />
+          {/* 3. Input de Nome */}
+          <View style={styles.inputGroup}>
+            <Text style={styles.label}>Nome Completo *</Text>
+            <View style={styles.inputWrapper}>
+              <TextInput
+                style={styles.input}
+                placeholder="Ex: João Manuel"
+                placeholderTextColor={theme.colors.outline}
+                value={name}
+                onChangeText={setName}
+                autoFocus
+              />
+            </View>
+          </View>
 
-      <Pressable style={[styles.saveBtn, !canSave && styles.saveBtnDisabled]} onPress={handleSave} disabled={!canSave || saving}>
-        <Text style={styles.saveBtnText}>{saving ? 'A guardar...' : 'Guardar'}</Text>
-      </Pressable>
-    </View>
+          {/* 4. Input de Telefone */}
+          <View style={styles.inputGroup}>
+            <Text style={styles.label}>Telefone (opcional)</Text>
+            <View style={styles.inputWrapper}>
+              <Phone size={18} color={theme.colors.outline} style={styles.inputIcon} />
+              <TextInput
+                style={[styles.input, styles.inputWithIcon]}
+                placeholder="9XX XXX XXX"
+                placeholderTextColor={theme.colors.outline}
+                keyboardType="phone-pad"
+                value={phone}
+                onChangeText={handlePhoneChange}
+                maxLength={11}
+              />
+            </View>
+            {phoneError && (
+              <Text style={styles.errorText}>Número deve ter 9 dígitos e começar com 9</Text>
+            )}
+          </View>
+        </ScrollView>
+
+        {/* 5. Botão de Guardar (Fat-Finger - 56px) */}
+        <View style={styles.footer}>
+          <Pressable
+            style={[styles.saveBtn, !canSave && styles.saveBtnDisabled]}
+            onPress={handleSave}
+            disabled={!canSave || saving}
+          >
+            <Text style={styles.saveBtnText}>{saving ? 'A guardar...' : 'Guardar Contacto'}</Text>
+            {canSave && !saving && <Check size={20} color={theme.colors.onPrimary} />}
+          </Pressable>
+        </View>
+      </KeyboardAvoidingView>
+    </DismissKeyboardView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.background, padding: 20, gap: 6 },
-  typeRow: { flexDirection: 'row', gap: 10, marginBottom: 8 },
-  typeChip: { flex: 1, backgroundColor: COLORS.surface, borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
-  typeChipActive: { backgroundColor: COLORS.primary },
-  typeChipActiveFornecedor: { backgroundColor: COLORS.danger },
-  typeChipText: { color: '#8A8A8A', fontSize: 14, fontWeight: '600' },
-  typeChipTextActive: { color: '#FFFFFF' },
-  label: { color: '#8A8A8A', fontSize: 13, marginTop: 14, marginBottom: 6 },
-  input: { backgroundColor: COLORS.surface, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 14, fontSize: 16, color: '#FFFFFF' },
-  saveBtn: { backgroundColor: COLORS.primary, borderRadius: 12, paddingVertical: 16, alignItems: 'center', marginTop: 28 },
-  saveBtnDisabled: { backgroundColor: COLORS.surface },
-  saveBtnText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
+  container: {
+    flex: 1,
+    backgroundColor: theme.colors.background,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: theme.spacing.marginMobile,
+    paddingTop: theme.spacing.stackLg,
+    paddingBottom: theme.spacing.stackMd,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.surfaceContainer,
+  },
+  backBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: theme.rounded.full,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  headerTitle: {
+    ...theme.typography.headlineMd,
+    color: theme.colors.onBackground,
+  },
+  content: {
+    paddingHorizontal: theme.spacing.marginMobile,
+    paddingTop: theme.spacing.stackLg,
+    paddingBottom: 120,
+  },
+  label: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onBackground,
+    marginBottom: theme.spacing.stackSm,
+  },
+  typeRow: {
+    flexDirection: 'row',
+    gap: theme.spacing.stackSm,
+    marginBottom: theme.spacing.stackLg,
+  },
+  typeChip: {
+    flex: 1,
+    height: 48,
+    borderRadius: theme.rounded.full,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  typeChipActiveCliente: {
+    backgroundColor: theme.colors.primary,
+    borderColor: theme.colors.primary,
+  },
+  typeChipActiveFornecedor: {
+    backgroundColor: theme.colors.tertiary,
+    borderColor: theme.colors.tertiary,
+  },
+  typeChipText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 14,
+  },
+  typeChipTextActive: {
+    color: theme.colors.onPrimary,
+  },
+  inputGroup: {
+    marginBottom: theme.spacing.stackLg,
+  },
+  inputWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.surfaceContainer,
+    borderRadius: theme.rounded.default,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  inputIcon: {
+    marginLeft: theme.spacing.stackMd,
+  },
+  input: {
+    flex: 1,
+    ...theme.typography.bodyLg,
+    color: theme.colors.onBackground,
+    paddingHorizontal: theme.spacing.stackMd,
+    height: 52,
+  },
+  inputWithIcon: {
+    paddingLeft: theme.spacing.stackSm,
+  },
+  footer: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    paddingHorizontal: theme.spacing.marginMobile,
+    paddingVertical: theme.spacing.stackMd,
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.outlineVariant,
+  },
+  saveBtn: {
+    height: 56,
+    backgroundColor: theme.colors.primary,
+    borderRadius: theme.rounded.full,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: theme.spacing.stackSm,
+  },
+  saveBtnDisabled: {
+    backgroundColor: theme.colors.surfaceContainerHigh,
+  },
+  saveBtnText: {
+    ...theme.typography.mobileAction,
+    color: theme.colors.onPrimary,
+  },
+  inputError: { borderWidth: 1, borderColor: theme.colors.error },
+  errorText: { color: theme.colors.error, fontSize: 12, marginTop: 4 },
 });

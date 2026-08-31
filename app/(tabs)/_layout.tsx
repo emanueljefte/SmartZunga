@@ -1,37 +1,95 @@
-import { COLORS } from '@/src/constants/colors';
-import { Tabs } from 'expo-router';
+import { theme } from '@/src/constants/theme';
+import { Href, router, Tabs } from 'expo-router';
 import { FileText, Home, Menu, Package, Wallet } from 'lucide-react-native';
-import { StyleSheet } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-const COLOR = {
-  active: COLORS.primary,
-  inactive: '#8A8A8A',
-  background: COLORS.background,
-  border: COLORS.surface,
-};
+function resetToRoot(path: Href) {
+  return {
+    tabPress: () => {
+      router.dismissTo(path);
+    },
+  };
+}
 
 export default function TabsLayout() {
+  const insets = useSafeAreaInsets();
+
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: COLOR.active,
-        tabBarInactiveTintColor: COLOR.inactive,
-        tabBarStyle: styles.tabBar,
+        tabBarActiveTintColor: theme.colors.primary,
+        tabBarInactiveTintColor: theme.colors.onSurfaceVariant,
+        tabBarStyle: {...styles.tabBar, height: 64 + insets.bottom, paddingBottom: insets.bottom > 0 ? insets.bottom : 8},
         tabBarShowLabel: true,
         tabBarLabelStyle: styles.label,
+        tabBarItemStyle: styles.tabItem,
       }}
     >
-      <Tabs.Screen name="index" options={{ title: 'Início', tabBarIcon: ({ color, size }) => <Home color={color} size={size} /> }} />
-      <Tabs.Screen name="faturas" options={{ title: 'Faturas', tabBarIcon: ({ color, size }) => <FileText color={color} size={size} /> }} />
-      <Tabs.Screen name="estoque" options={{ title: 'Estoque', tabBarIcon: ({ color, size }) => <Package color={color} size={size} /> }} />
-      <Tabs.Screen name="gastos" options={{ title: 'Gastos', tabBarIcon: ({ color, size }) => <Wallet color={color} size={size} /> }} />
-      <Tabs.Screen name="mais" options={{ title: 'Mais', tabBarIcon: ({ color, size }) => <Menu color={color} size={size} /> }} />
+      <Tabs.Screen
+        name="index"
+        options={{
+          title: 'Início',
+          tabBarIcon: ({ color, size }) => <Home color={color} size={size ?? 22} />,
+        }}
+      />
+      <Tabs.Screen
+        name="faturas"
+        options={{
+          title: 'Faturas',
+          tabBarIcon: ({ color, size }) => <FileText color={color} size={size ?? 22} />,
+        }}
+        listeners={resetToRoot('/(tabs)/faturas')}
+      />
+      <Tabs.Screen
+        name="estoque"
+        options={{
+          title: 'Estoque',
+          tabBarIcon: ({ color, size }) => <Package color={color} size={size ?? 22} />,
+        }}
+        listeners={resetToRoot('/(tabs)/estoque')}
+      />
+      <Tabs.Screen
+        name="gastos"
+        options={{
+          title: 'Caixa',
+          tabBarIcon: ({ color, size }) => <Wallet color={color} size={size ?? 22} />,
+        }}
+        listeners={resetToRoot('/(tabs)/gastos')}
+      />
+      <Tabs.Screen
+        name="mais"
+        options={{
+          title: 'Mais',
+          tabBarIcon: ({ color, size }) => <Menu color={color} size={size ?? 22} />,
+        }}
+        listeners={resetToRoot('/(tabs)/mais')}
+      />
     </Tabs>
   );
 }
 
 const styles = StyleSheet.create({
-  tabBar: { backgroundColor: COLORS.background, borderTopColor: COLORS.border, borderTopWidth: 1, height: 64, paddingBottom: 8, paddingTop: 8 },
-  label: { fontSize: 11, fontWeight: '500' },
+  tabBar: {
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.outlineVariant,
+    height: Platform.OS === 'ios' ? 88 : 68,
+    paddingTop: theme.spacing.stackSm,
+    paddingBottom: Platform.OS === 'ios' ? 28 : theme.spacing.stackSm,
+    elevation: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+  },
+  label: {
+    ...theme.typography.labelBold,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  tabItem: {
+    paddingVertical: 2,
+  },
 });
