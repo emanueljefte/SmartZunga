@@ -119,24 +119,6 @@ create table product_suppliers (
   created_at timestamptz not null default now()
 );
 
-create table settings (
-  key text not null,
-  user_id uuid references auth.users not null default auth.uid(),
-  value text not null,
-  primary key (key, user_id)
-);
-
-create table kixikila_groups (
-  id text primary key,
-  user_id uuid references auth.users not null default auth.uid(),
-  name text not null,
-  contribution_amount numeric not null,
-  frequency text not null,
-  start_date timestamptz not null,
-  created_at timestamptz not null default now(),
-  deleted_at timestamptz
-);
-
 create table kixikila_members (
   id text primary key,
   user_id uuid references auth.users not null default auth.uid(),
@@ -179,11 +161,8 @@ alter table expenses enable row level security;
 alter table savings_transactions enable row level security;
 alter table kixikila_groups enable row level security;
 alter table settings enable row level security;
-alter table customers enable row level security;
 alter table debt_payments enable row level security;
 alter table product_suppliers enable row level security;
-alter table settings enable row level security;
-alter table kixikila_groups enable row level security;
 alter table kixikila_members enable row level security;
 alter table kixikila_rounds enable row level security;
 alter table kixikila_contributions enable row level security;
@@ -198,11 +177,8 @@ create policy "own_rows" on expenses for all using (auth.uid() = user_id) with c
 create policy "own_rows" on savings_transactions for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 create policy "own_rows" on kixikila_groups for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 create policy "own_rows" on settings for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
-create policy "own_rows" on customers for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 create policy "own_rows" on debt_payments for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 create policy "own_rows" on product_suppliers for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
-create policy "own_rows" on settings for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
-create policy "own_rows" on kixikila_groups for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 create policy "own_rows" on kixikila_members for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 create policy "own_rows" on kixikila_rounds for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 create policy "own_rows" on kixikila_contributions for all using (auth.uid() = user_id) with check (auth.uid() = user_id);

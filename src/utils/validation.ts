@@ -13,3 +13,9 @@ export function formatAngolaPhone(input: string): string {
   if (digits.length <= 6) return `${digits.slice(0, 3)} ${digits.slice(3)}`;
   return `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}`;
 }
+
+export function isValidProductName(name: string): boolean {
+  const trimmed = name.trim();
+  if (trimmed.length === 0) return false;
+  return !/^\d+$/.test(trimmed); // rejeita se for inteiramente dígitos
+}

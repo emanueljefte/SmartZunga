@@ -6,7 +6,8 @@ import { ExpenseRepository } from '@/src/repositories/expense.repository';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
   ArrowLeft,
-  Check
+  Check,
+  CheckCircle2,
 } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -20,17 +21,22 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const expenseRepo = new ExpenseRepository(db);
 
 export default function NovoGasto() {
+  const insets = useSafeAreaInsets();
+
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
   const [saving, setSaving] = useState(false);
+
   const { type: initialType, category: initialCategory } = useLocalSearchParams<{
     type?: ExpenseType;
     category?: string;
   }>();
+
   const [type, setType] = useState<ExpenseType>(initialType ?? 'gasto');
   const [category, setCategory] = useState<string | null>(initialCategory ?? null);
   const categories = CATEGORIES_BY_TYPE[type] || [];
@@ -45,7 +51,6 @@ export default function NovoGasto() {
     }
     setCategory(null);
   }, [type]);
-
 
   async function handleSave() {
     if (!canSave || saving) return;
@@ -65,38 +70,76 @@ export default function NovoGasto() {
     }
   }
 
+  // Offset para descompensar a altura do Header + Safe Area Top
+  const headerHeight = 56 + Math.max(insets.top, 16);
+
   return (
     <DismissKeyboardView>
       <KeyboardAvoidingView
         style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? headerHeight : 20}
       >
-        {/* 1. Header do Ecrã */}
-        <View style={styles.header}>
-          <Pressable style={styles.backBtn} onPress={() => router.back()} hitSlop={12}>
-            <ArrowLeft size={22} color={theme.colors.onBackground} />
+        {/* Header do Ecrã com Safe Area Top */}
+        <View style={[styles.header, { paddingTop: Math.max(insets.top, 16) + 4 }]}>
+          <Pressable
+            style={({ pressed }) => [styles.backBtn, pressed && styles.btnPressed]}
+            onPress={() => router.back()}
+            hitSlop={12}
+          >
+            <ArrowLeft size={20} color={theme.colors.onBackground} />
           </Pressable>
-          <Text style={styles.headerTitle}>Novo Registo</Text>
+          <Text style={styles.headerTitle}>Novo Registo no Caixa</Text>
           <View style={{ width: 40 }} />
         </View>
 
         <ScrollView
-          contentContainerStyle={styles.content}
+          contentContainerStyle={[
+            styles.content,
+            // Aumentamos o padding inferior para garantir espaço extra acima do botão fixo + teclado
+            { paddingBottom: Math.max(insets.bottom, 16) + 140 },
+          ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
+          automaticallyAdjustKeyboardInsets={true}
         >
-          {/* 2. Selector de Tipo de Movimento */}
-          <Text style={styles.label}>Tipo de Movimento</Text>
+          {/* Selector de Tipo de Movimento */}
+          <Text style={styles.sectionLabel}>TIPO DE MOVIMENTO</Text>
           <View style={styles.typeRow}>
-            {(['gasto', 'retirada_pessoal', 'extra'] as ExpenseType[]).map((t) => (
-              <Pressable key={t} style={[styles.typeChip, type === t && styles.typeChipActive]} onPress={() => setType(t)}>
-                <Text style={[styles.typeChipText, type === t && styles.typeChipTextActive]}>{TYPE_LABELS[t]}</Text>
-              </Pressable>
-            ))}
+            {(['gasto', 'retirada_pessoal', 'extra'] as ExpenseType[]).map((t) => {
+              const isActive = type === t;
+              return (
+                <Pressable
+                  key={t}
+                  style={({ pressed }) => [
+                    styles.typeChip,
+                    t === 'gasto' && isActive && styles.typeChipGastoActive,
+                    t === 'retirada_pessoal' && isActive && styles.typeChipRetiradaActive,
+                    t === 'extra' && isActive && styles.typeChipExtraActive,
+                    pressed && styles.btnPressed,
+                  ]}
+                  onPress={() => setType(t)}
+                >
+                  <Text
+                    style={[
+                      styles.typeChipText,
+                      isActive && styles.typeChipTextActive,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {TYPE_LABELS[t]}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
 
-          {/* 3. Grid de Categorias Visuais Alinhadas */}
-          <Text style={styles.label}>Categoria</Text>
+          {/* Grid de Categorias Visuais Alinhadas */}
+          <View style={styles.categoryHeaderRow}>
+            <Text style={styles.sectionLabel}>SELECCIONA A CATEGORIA</Text>
+            {category && <Text style={styles.categoryBadge}>1 seleccionada</Text>}
+          </View>
+
           <View style={styles.categoryGrid}>
             {categories.map((cat) => {
               const Icon = cat.icon;
@@ -104,16 +147,38 @@ export default function NovoGasto() {
               return (
                 <Pressable
                   key={cat.key}
-                  style={[styles.categoryTile, isSelected && styles.categoryTileActive]}
+                  style={({ pressed }) => [
+                    styles.categoryTile,
+                    isSelected && styles.categoryTileActive,
+                    pressed && styles.btnPressed,
+                  ]}
                   onPress={() => setCategory(cat.key)}
                 >
-                  <View style={[styles.iconCircle, isSelected && styles.iconCircleActive]}>
+                  {isSelected && (
+                    <View style={styles.selectedCheckBadge}>
+                      <CheckCircle2 size={16} color={theme.colors.primary} />
+                    </View>
+                  )}
+
+                  <View
+                    style={[
+                      styles.iconCircle,
+                      isSelected && styles.iconCircleActive,
+                    ]}
+                  >
                     <Icon
                       color={isSelected ? theme.colors.onPrimary : theme.colors.primary}
                       size={22}
                     />
                   </View>
-                  <Text style={[styles.categoryLabel, isSelected && styles.categoryLabelActive]}>
+
+                  <Text
+                    style={[
+                      styles.categoryLabel,
+                      isSelected && styles.categoryLabelActive,
+                    ]}
+                    numberOfLines={2}
+                  >
                     {cat.label}
                   </Text>
                 </Pressable>
@@ -121,22 +186,25 @@ export default function NovoGasto() {
             })}
           </View>
 
-          {/* 4. Campo de Valor */}
+          {/* Campo de Valor em Grande */}
           <View style={styles.inputGroup}>
-            <Text style={styles.label}>Valor (Kz)</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="0"
-              placeholderTextColor={theme.colors.outline}
-              keyboardType="numeric"
-              value={amount}
-              onChangeText={setAmount}
-            />
+            <Text style={styles.sectionLabel}>VALOR EM KWANZAS (KZ)</Text>
+            <View style={styles.amountInputContainer}>
+              <Text style={styles.currencyPrefix}>Kz</Text>
+              <TextInput
+                style={styles.amountInput}
+                placeholder="0"
+                placeholderTextColor={theme.colors.outline}
+                keyboardType="numeric"
+                value={amount}
+                onChangeText={setAmount}
+              />
+            </View>
           </View>
 
-          {/* 5. Campo de Detalhes Opcionais */}
+          {/* Campo de Detalhes Opcionais */}
           <View style={styles.inputGroup}>
-            <Text style={styles.label}>Detalhes (opcional)</Text>
+            <Text style={styles.sectionLabel}>DETALHES DA TRANSAÇÃO (OPCIONAL)</Text>
             <TextInput
               style={styles.input}
               placeholder="Ex: Táxi para o mercado do Rangel"
@@ -147,14 +215,25 @@ export default function NovoGasto() {
           </View>
         </ScrollView>
 
-        {/* 6. Botão Flutuante/Fixo de Guardar (Fat-Finger - 56px) */}
-        <View style={styles.footer}>
+        {/* Botão Fixo de Guardar com Safe Area Bottom */}
+        <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
           <Pressable
-            style={[styles.saveBtn, !canSave && styles.saveBtnDisabled]}
+            style={({ pressed }) => [
+              styles.saveBtn,
+              !canSave && styles.saveBtnDisabled,
+              pressed && canSave && styles.btnPressed,
+            ]}
             onPress={handleSave}
             disabled={!canSave || saving}
           >
-            <Text style={styles.saveBtnText}>{saving ? 'A guardar...' : 'Guardar Registo'}</Text>
+            <Text
+              style={[
+                styles.saveBtnText,
+                !canSave && styles.saveBtnTextDisabled,
+              ]}
+            >
+              {saving ? 'A guardar...' : 'Guardar Registo'}
+            </Text>
             {canSave && !saving && <Check size={20} color={theme.colors.onPrimary} />}
           </Pressable>
         </View>
@@ -172,144 +251,206 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: theme.spacing.marginMobile,
-    paddingTop: theme.spacing.stackLg,
-    paddingBottom: theme.spacing.stackMd,
+    paddingHorizontal: 16,
+    paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: theme.colors.surfaceContainer,
+    borderBottomColor: theme.colors.outlineVariant ?? 'rgba(0,0,0,0.06)',
+    backgroundColor: theme.colors.surfaceContainerLowest ?? '#ffffff',
   },
   backBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: theme.rounded.full,
-    backgroundColor: theme.colors.surfaceContainerLow,
-    justifyContent: 'center',
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: theme.colors.surfaceContainerLow ?? '#f2f2f7',
     alignItems: 'center',
+    justifyContent: 'center',
   },
   headerTitle: {
-    ...theme.typography.headlineMd,
+    fontSize: 16,
+    fontWeight: '700',
     color: theme.colors.onBackground,
+    letterSpacing: -0.3,
   },
   content: {
-    paddingHorizontal: theme.spacing.marginMobile,
-    paddingTop: theme.spacing.stackLg,
-    paddingBottom: 120,
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    gap: 20,
   },
-  label: {
-    ...theme.typography.labelBold,
-    color: theme.colors.onBackground,
-    marginBottom: theme.spacing.stackSm,
+  sectionLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: theme.colors.onSurfaceVariant,
+    letterSpacing: 0.6,
+    marginBottom: 6,
   },
   typeRow: {
     flexDirection: 'row',
-    gap: 10,
-    marginBottom: 8,
+    gap: 8,
   },
   typeChip: {
     flex: 1,
-    backgroundColor: theme.colors.surfaceContainerLow,
+    backgroundColor: theme.colors.surfaceContainerLowest ?? '#ffffff',
     borderRadius: 12,
-    paddingVertical: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 4,
     alignItems: 'center',
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant ?? '#e5e5ea',
   },
-  typeChipActiveGasto: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
+  typeChipGastoActive: {
+    backgroundColor: theme.colors.error ?? '#d32f2f',
+    borderColor: theme.colors.error ?? '#d32f2f',
   },
-  typeChipActiveRetirada: {
-    backgroundColor: theme.colors.tertiary,
-    borderColor: theme.colors.tertiary,
+  typeChipRetiradaActive: {
+    backgroundColor: theme.colors.tertiary ?? '#e65100',
+    borderColor: theme.colors.tertiary ?? '#e65100',
   },
-
-  typeChipActive: {
-    backgroundColor: theme.colors.primary,
+  typeChipExtraActive: {
+    backgroundColor: '#2e7d32',
+    borderColor: '#2e7d32',
   },
   typeChipText: {
     color: theme.colors.onSurfaceVariant,
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '600',
   },
   typeChipTextActive: {
-    color: theme.colors.onPrimary,
+    color: '#ffffff',
+    fontWeight: '700',
+  },
+  categoryHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  categoryBadge: {
+    fontSize: 11,
+    color: theme.colors.primary,
+    fontWeight: '600',
   },
   categoryGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: theme.spacing.gutter,
-    marginBottom: theme.spacing.stackLg,
+    gap: 10,
   },
   categoryTile: {
-    width: '47.5%',
-    backgroundColor: theme.colors.surfaceContainerLowest,
-    borderRadius: theme.rounded.lg,
-    padding: theme.spacing.stackMd,
+    width: '48.5%',
+    backgroundColor: theme.colors.surfaceContainerLowest ?? '#ffffff',
+    borderRadius: 16,
+    paddingVertical: 14,
+    paddingHorizontal: 12,
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: theme.colors.outlineVariant,
+    borderWidth: 1.5,
+    borderColor: theme.colors.outlineVariant ?? 'rgba(0,0,0,0.06)',
+    position: 'relative',
   },
   categoryTileActive: {
     borderColor: theme.colors.primary,
     backgroundColor: '#FFF8F5',
   },
+  selectedCheckBadge: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+  },
   iconCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: theme.rounded.full,
-    backgroundColor: theme.colors.surfaceContainerLow,
-    justifyContent: 'center',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: theme.colors.surfaceContainerLow ?? '#f0f4f8',
     alignItems: 'center',
-    marginBottom: theme.spacing.stackSm,
+    justifyContent: 'center',
+    marginBottom: 8,
   },
   iconCircleActive: {
     backgroundColor: theme.colors.primary,
   },
   categoryLabel: {
-    ...theme.typography.labelBold,
-    color: theme.colors.onSurfaceVariant,
     fontSize: 13,
+    fontWeight: '600',
+    color: theme.colors.onSurfaceVariant,
     textAlign: 'center',
   },
   categoryLabelActive: {
     color: theme.colors.primary,
+    fontWeight: '700',
   },
   inputGroup: {
-    marginBottom: theme.spacing.stackLg,
+    gap: 4,
+  },
+  amountInputContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.surfaceContainerLowest ?? '#ffffff',
+    borderRadius: 14,
+    paddingHorizontal: 16,
+    height: 56,
+    borderWidth: 1.5,
+    borderColor: theme.colors.outlineVariant ?? 'rgba(0,0,0,0.08)',
+  },
+  currencyPrefix: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: theme.colors.primary,
+    marginRight: 8,
+  },
+  amountInput: {
+    flex: 1,
+    fontSize: 20,
+    fontWeight: '800',
+    color: theme.colors.onBackground,
   },
   input: {
-    ...theme.typography.bodyLg,
+    fontSize: 14,
+    fontWeight: '500',
     color: theme.colors.onBackground,
-    backgroundColor: theme.colors.surfaceContainer,
-    borderRadius: theme.rounded.default,
-    paddingHorizontal: theme.spacing.stackMd,
+    backgroundColor: theme.colors.surfaceContainerLowest ?? '#ffffff',
+    borderRadius: 14,
+    paddingHorizontal: 16,
     height: 52,
     borderWidth: 1,
-    borderColor: theme.colors.outlineVariant,
+    borderColor: theme.colors.outlineVariant ?? 'rgba(0,0,0,0.08)',
   },
   footer: {
     position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: theme.colors.surfaceContainerLowest,
-    paddingHorizontal: theme.spacing.marginMobile,
-    paddingVertical: theme.spacing.stackMd,
+    backgroundColor: theme.colors.surfaceContainerLowest ?? '#ffffff',
+    paddingHorizontal: 16,
+    paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: theme.colors.outlineVariant,
+    borderTopColor: theme.colors.outlineVariant ?? 'rgba(0,0,0,0.06)',
   },
   saveBtn: {
-    height: 56, // Fat-Finger Friendly
+    height: 52,
     backgroundColor: theme.colors.primary,
-    borderRadius: theme.rounded.full,
+    borderRadius: 26,
     flexDirection: 'row',
-    justifyContent: 'center',
     alignItems: 'center',
-    gap: theme.spacing.stackSm,
+    justifyContent: 'center',
+    gap: 8,
+    shadowColor: theme.colors.primary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 3,
   },
   saveBtnDisabled: {
-    backgroundColor: theme.colors.surfaceContainerHigh,
+    backgroundColor: theme.colors.surfaceContainerHigh ?? '#e5e5ea',
+    shadowOpacity: 0,
+    elevation: 0,
   },
   saveBtnText: {
-    ...theme.typography.mobileAction,
+    fontSize: 15,
+    fontWeight: '700',
     color: theme.colors.onPrimary,
+  },
+  saveBtnTextDisabled: {
+    color: theme.colors.outline ?? '#8e8e93',
+  },
+  btnPressed: {
+    opacity: 0.85,
+    transform: [{ scale: 0.97 }],
   },
 });

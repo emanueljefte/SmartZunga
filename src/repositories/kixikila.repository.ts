@@ -146,21 +146,39 @@ export class KixikilaRepository {
 
     // Fecha a ronda atual e abre a seguinte automaticamente, passando a vez
     // ao próximo membro na ordem (ou volta ao primeiro, o ciclo recomeça).
+    // DENTRO DE KixikilaRepository.ts
+
     async closeRoundAndAdvance(groupId: string) {
         const { currentRound, members } = await this.getGroupDetail(groupId);
         if (!currentRound) return;
 
-        await this.db.update(kixikilaRounds).set({ status: 'concluida' }).where(eq(kixikilaRounds.id, currentRound.id));
+        // 1. Marcar a ronda atual como concluída
+        await this.db
+            .update(kixikilaRounds)
+            .set({ status: 'concluida' })
+            .where(eq(kixikilaRounds.id, currentRound.id));
 
+        // 2. Determinar o próximo beneficiário na ordem (turnOrder)
         const currentReceiver = members.find((m) => m.id === currentRound.receiverMemberId);
         const nextIndex = members.findIndex((m) => m.id === currentReceiver?.id) + 1;
-        const nextReceiver = members[nextIndex] ?? members[0]; // volta ao início se acabou a volta
+        const nextReceiver = members[nextIndex] ?? members[0]; // Volta ao início se acabou o ciclo
 
-        const group = await this.db.select().from(kixikilaGroups).where(eq(kixikilaGroups.id, groupId));
-        const nextDueDate = new Date(currentRound.dueDate);
-        if (group[0].frequency === 'semanal') nextDueDate.setDate(nextDueDate.getDate() + 7);
-        else nextDueDate.setMonth(nextDueDate.getMonth() + 1);
+        const group = await this.db
+            .select()
+            .from(kixikilaGroups)
+            .where(eq(kixikilaGroups.id, groupId));
 
+        // 3. CALCULAR A PRÓXIMA DATA LIMITE DE FORMA LIMPA
+        // Usamos a data de hoje como base para garantir que a contagem regresse a ~30 dias (mensal) ou ~7 dias (semanal)
+        const nextDueDate = new Date();
+
+        if (group[0].frequency === 'semanal') {
+            nextDueDate.setDate(nextDueDate.getDate() + 7);
+        } else {
+            nextDueDate.setMonth(nextDueDate.getMonth() + 1);
+        }
+
+        // 4. Abrir a nova ronda com a data corrigida
         return this.openNextRound(groupId, nextReceiver.id, nextDueDate);
     }
 
@@ -214,5 +232,57 @@ export class KixikilaRepository {
         await this.db.delete(kixikilaRounds).where(eq(kixikilaRounds.groupId, groupId));
         await this.db.delete(kixikilaMembers).where(eq(kixikilaMembers.groupId, groupId));
         await this.db.delete(kixikilaGroups).where(eq(kixikilaGroups.id, groupId));
+    }
+
+    async updateGroupFrequencyAndResetRounds(
+        groupId: string,
+        data: { name: string; frequency: 'semanal' | 'mensal' }
+    ) {
+        // 1. Atualizar meta do grupo (nome e frequência)
+        await this.db
+            .update(kixikilaGroups)
+            .set({
+                name: data.name,
+                frequency: data.frequency,
+            })
+            .where(eq(kixikilaGroups.id, groupId));
+
+        // 2. Apagar contribuições e rondas existentes deste grupo
+        const existingRounds = await this.db
+            .select({ id: kixikilaRounds.id })
+            .from(kixikilaRounds)
+            .where(eq(kixikilaRounds.groupId, groupId));
+
+        if (existingRounds.length > 0) {
+            const roundIds = existingRounds.map((r) => r.id);
+            await this.db
+                .delete(kixikilaContributions)
+                .where(inArray(kixikilaContributions.roundId, roundIds));
+
+            await this.db
+                .delete(kixikilaRounds)
+                .where(eq(kixikilaRounds.groupId, groupId));
+        }
+
+        // 3. Obter o primeiro membro na ordem de recebimento (turnOrder = 1)
+        const members = await this.db
+            .select()
+            .from(kixikilaMembers)
+            .where(eq(kixikilaMembers.groupId, groupId))
+            .orderBy(kixikilaMembers.turnOrder);
+
+        const firstReceiver = members[0];
+        if (!firstReceiver) return;
+
+        // 4. Recalcular a nova dueDate inicial baseada na nova frequência
+        const newDueDate = new Date();
+        if (data.frequency === 'semanal') {
+            newDueDate.setDate(newDueDate.getDate() + 7);
+        } else {
+            newDueDate.setMonth(newDueDate.getMonth() + 1);
+        }
+
+        // 5. Reabrir a ronda 1 do zero com os novos parâmetros
+        return this.openNextRound(groupId, firstReceiver.id, newDueDate);
     }
 }

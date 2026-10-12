@@ -11,18 +11,21 @@ import {
   Pencil,
   Star,
   Trash2,
-  Users
+  Users,
 } from 'lucide-react-native';
 import { useCallback, useState } from 'react';
 import {
-  ActivityIndicator, Alert, FlatList,
+  ActivityIndicator,
+  Alert,
+  FlatList,
   Image,
   Modal,
   Pressable,
   StyleSheet,
   Text,
-  View
+  View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const kixikilaRepo = new KixikilaRepository(db);
 
@@ -41,7 +44,9 @@ type Contribution = {
 };
 
 export default function KixikilaDetalhe() {
+  const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
+
   const [group, setGroup] = useState<any>(null);
   const [members, setMembers] = useState<Member[]>([]);
   const [currentRound, setCurrentRound] = useState<any>(null);
@@ -74,29 +79,37 @@ export default function KixikilaDetalhe() {
 
   function handleDelete() {
     if (canEdit) {
-      Alert.alert('Eliminar Kixikila', 'Esta kixikila ainda não teve contribuições registadas. Queres eliminá-la?', [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Eliminar',
-          style: 'destructive',
-          onPress: async () => {
-            await kixikilaRepo.deleteGroupPermanently(id);
-            router.back();
+      Alert.alert(
+        'Eliminar Kixikila',
+        'Esta kixikila ainda não teve contribuições registadas. Queres eliminá-la?',
+        [
+          { text: 'Cancelar', style: 'cancel' },
+          {
+            text: 'Eliminar',
+            style: 'destructive',
+            onPress: async () => {
+              await kixikilaRepo.deleteGroupPermanently(id);
+              router.back();
+            },
           },
-        },
-      ]);
+        ]
+      );
     } else {
-      Alert.alert('Arquivar Kixikila', 'Esta kixikila já tem histórico de contribuições, por isso não pode ser eliminada — mas podes arquivá-la para deixar de aparecer na lista.', [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Arquivar',
-          style: 'destructive',
-          onPress: async () => {
-            await kixikilaRepo.archiveGroup(id);
-            router.back();
+      Alert.alert(
+        'Arquivar Kixikila',
+        'Esta kixikila já tem histórico de contribuições, por isso não pode ser eliminada — mas podes arquivá-la para deixar de aparecer na lista.',
+        [
+          { text: 'Cancelar', style: 'cancel' },
+          {
+            text: 'Arquivar',
+            style: 'destructive',
+            onPress: async () => {
+              await kixikilaRepo.archiveGroup(id);
+              router.back();
+            },
           },
-        },
-      ]);
+        ]
+      );
     }
   }
 
@@ -105,10 +118,12 @@ export default function KixikilaDetalhe() {
     const { contribution, member } = confirmingMember;
 
     if (member.isMe) {
-      // Ela paga a própria quota — regista gasto automaticamente, sem perguntar
-      await kixikilaRepo.payMyContribution(contribution.id, group.name, group.contributionAmount);
+      await kixikilaRepo.payMyContribution(
+        contribution.id,
+        group.name,
+        group.contributionAmount
+      );
     } else {
-      // Outro membro pagou — só confirma no checklist, nunca mexe no caixa dela
       await kixikilaRepo.markContributionPaid(contribution.id);
     }
     setConfirmingMember(null);
@@ -148,19 +163,31 @@ export default function KixikilaDetalhe() {
 
   return (
     <View style={styles.container}>
-      {/* 1. Header do Ecrã */}
-      <View style={styles.header}>
-        <Pressable style={styles.backBtn} onPress={() => router.back()} hitSlop={12}>
+      {/* 1. Header do Ecrã com Safe Area Inset Superior */}
+      <View style={[styles.header, { paddingTop: Math.max(insets.top, 16) }]}>
+        <Pressable
+          style={({ pressed }) => [styles.backBtn, pressed && styles.btnPressed]}
+          onPress={() => router.back()}
+          hitSlop={12}
+        >
           <ArrowLeft size={22} color={theme.colors.onBackground} />
         </Pressable>
         <Text style={styles.headerTitle} numberOfLines={1}>
           {group.name}
         </Text>
         <View style={styles.headerActions}>
-          <Pressable onPress={() => router.push(`/(tabs)/mais/kixikila/editar?id=${id}`)} hitSlop={10}>
+          <Pressable
+            style={({ pressed }) => [styles.iconActionBtn, pressed && styles.btnPressedOpacity]}
+            onPress={() => router.push(`/(tabs)/mais/kixikila/editar?id=${id}`)}
+            hitSlop={10}
+          >
             <Pencil size={18} color={theme.colors.primary} />
           </Pressable>
-          <Pressable onPress={handleDelete} hitSlop={10}>
+          <Pressable
+            style={({ pressed }) => [styles.iconActionBtn, pressed && styles.btnPressedOpacity]}
+            onPress={handleDelete}
+            hitSlop={10}
+          >
             <Trash2 size={18} color={theme.colors.error} />
           </Pressable>
         </View>
@@ -170,7 +197,10 @@ export default function KixikilaDetalhe() {
         keyboardShouldPersistTaps="handled"
         data={contributions}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={[
+          styles.listContent,
+          { paddingBottom: Math.max(insets.bottom, 20) + 40 },
+        ]}
         showsVerticalScrollIndicator={false}
         ListHeaderComponent={
           <>
@@ -220,7 +250,12 @@ export default function KixikilaDetalhe() {
 
               <View style={styles.receiverInfo}>
                 <Text style={styles.receiverSubtext}>
-                  Próxima a receber — {daysLeft <= 0 ? 'hoje' : daysLeft === 1 ? 'amanhã' : `em ${daysLeft} dias`}
+                  Próxima a receber —{' '}
+                  {daysLeft <= 0
+                    ? 'hoje'
+                    : daysLeft === 1
+                      ? 'amanhã'
+                      : `em ${daysLeft} dias`}
                 </Text>
                 <Text style={styles.receiverName}>
                   {receiver?.isMe ? 'Tu' : receiver?.name}
@@ -247,13 +282,60 @@ export default function KixikilaDetalhe() {
           const member = members.find((m) => m.id === item.memberId);
           if (!member) return null;
 
+          const receiver = members.find((m) => m.id === currentRound.receiverMemberId);
           const isCurrentReceiver = member.id === currentRound.receiverMemberId;
+
+          // 1. Determina o rótulo da frequência ("Semana" ou "Mês")
+          const unitLabel = group.frequency === 'semanal' ? 'Semana' : 'Mês';
+
+          // 2. Calcula se o membro já recebeu o bolo numa ronda/fase anterior deste ciclo
+          // (Usa a ordem do turno relativa ao ciclo ativo)
+          const totalMembers = members.length;
+          const currentTurnInCycle = ((currentRound.roundNumber - 1) % totalMembers) + 1;
+          const hasAlreadyReceivedInPast = member.turnOrder < currentTurnInCycle;
+
+          // 3. Monta as mensagens contextuais de status
+          const getPaymentStatusText = () => {
+            // CASO A: É a beneficiária a receber nesta ronda/período
+            if (isCurrentReceiver) {
+              if (item.paid) {
+                return member.isMe
+                  ? 'Já registaste o recebimento da tua Kixikila'
+                  : 'Já recebeu o montante total deste período';
+              }
+              return member.isMe
+                ? 'É a tua vez de receber o total!'
+                : 'A receber o montante total';
+            }
+
+            // Nome de quem está a receber (com tratamento especial se for o próprio utilizador)
+            const receiverName = receiver?.isMe ? 'ti' : receiver?.name;
+
+            // CASO B: Membro que já recebeu em rondas passadas do mesmo ciclo
+            if (hasAlreadyReceivedInPast) {
+              if (item.paid) {
+                return `Quota paga para ${receiverName} (${unitLabel} ${member.turnOrder})`;
+              }
+              return member.isMe
+                ? `Tens de pagar a quota para ${receiverName}`
+                : `Pendente — Falta pagar a quota para ${receiverName}`;
+            }
+
+            // CASO C: Membro que vai receber em rondas futuras
+            if (item.paid) {
+              return `Quota paga para ${receiverName}`;
+            }
+            return member.isMe
+              ? `Tens de pagar a tua quota para ${receiverName}`
+              : `Aguardando quota para ${receiverName}`;
+          };
 
           return (
             <Pressable
-              style={[
+              style={({ pressed }) => [
                 styles.memberCard,
                 isCurrentReceiver && styles.memberCardHighlight,
+                pressed && !item.paid && styles.cardPressed,
               ]}
               disabled={item.paid}
               onPress={() => setConfirmingMember({ contribution: item, member })}
@@ -269,16 +351,37 @@ export default function KixikilaDetalhe() {
                   </View>
                 )}
 
-                <View>
-                  <Text style={styles.memberName}>
-                    {member.isMe ? `${member.name} (Tu)` : member.name}
-                  </Text>
+                <View style={{ flex: 1 }}>
+                  <View style={styles.memberNameRow}>
+                    <Text style={styles.memberName}>
+                      {member.isMe ? `${member.name} (Tu)` : member.name}
+                    </Text>
+
+                    {/* Tag do turno baseada na frequência (Semana X ou Mês X) */}
+                    <View
+                      style={[
+                        styles.turnBadge,
+                        hasAlreadyReceivedInPast && styles.turnBadgeDone,
+                        isCurrentReceiver && styles.turnBadgeActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.turnBadgeText,
+                          (hasAlreadyReceivedInPast || isCurrentReceiver) && styles.turnBadgeTextHighlight,
+                        ]}
+                      >
+                        {isCurrentReceiver
+                          ? 'A receber agora'
+                          : hasAlreadyReceivedInPast
+                            ? `Recebeu no ${unitLabel} ${member.turnOrder}`
+                            : `Recebe no ${unitLabel} ${member.turnOrder}`}
+                      </Text>
+                    </View>
+                  </View>
+
                   <Text style={styles.memberCycleMeta}>
-                    {isCurrentReceiver
-                      ? `A receber (Ciclo ${currentRound.roundNumber})`
-                      : item.paid
-                        ? `Recebido Ciclo ${member.turnOrder}`
-                        : `Aguardando pagamento`}
+                    {getPaymentStatusText()}
                   </Text>
                 </View>
               </View>
@@ -298,7 +401,10 @@ export default function KixikilaDetalhe() {
             {/* 5. Ação de Contribuir / Entregar Kixikila */}
             {myContribution && !myContribution.paid && (
               <Pressable
-                style={styles.actionBtn}
+                style={({ pressed }) => [
+                  styles.actionBtn,
+                  pressed && styles.btnPressedOpacity,
+                ]}
                 onPress={() => {
                   const myMember = members.find((m) => m.isMe);
                   if (myMember) {
@@ -317,14 +423,26 @@ export default function KixikilaDetalhe() {
             )}
 
             {allPaid && receiver?.isMe && (
-              <Pressable style={styles.payoutBtn} onPress={() => setConfirmingPayout(true)}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.payoutBtn,
+                  pressed && styles.btnPressedOpacity,
+                ]}
+                onPress={() => setConfirmingPayout(true)}
+              >
                 <Gift size={20} color={theme.colors.onPrimary} />
                 <Text style={styles.payoutBtnText}>Recebi a minha Kixikila</Text>
               </Pressable>
             )}
 
             {allPaid && !receiver?.isMe && (
-              <Pressable style={styles.payoutBtn} onPress={() => confirmPayout(false)}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.payoutBtn,
+                  pressed && styles.btnPressedOpacity,
+                ]}
+                onPress={() => confirmPayout(false)}
+              >
                 <Text style={styles.payoutBtnText}>Entregar e Avançar Ronda</Text>
               </Pressable>
             )}
@@ -333,32 +451,49 @@ export default function KixikilaDetalhe() {
       />
 
       {/* Modal: Confirmar Contribuição Individual */}
-
       <Modal visible={!!confirmingMember} transparent animationType="fade">
         <View style={styles.modalOverlay}>
-          <View style={styles.modalBox}>
+          <View style={[styles.modalBox, { marginBottom: Math.max(insets.bottom, 16) }]}>
             {confirmingMember?.member.isMe ? (
               <>
                 <Text style={styles.modalTitle}>Pagar a tua quota</Text>
                 <Text style={styles.modalSubtitle}>
                   Isto regista {group.contributionAmount.toLocaleString('pt-AO')} Kz como gasto — dinheiro que estás a entregar ao grupo.
                 </Text>
-                <Pressable style={styles.modalOptionBtn} onPress={confirmPayment}>
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.modalOptionBtn,
+                    pressed && styles.btnPressedOpacity,
+                  ]}
+                  onPress={confirmPayment}
+                >
                   <Text style={styles.modalOptionText}>Confirmar Pagamento</Text>
                 </Pressable>
               </>
             ) : (
               <>
-                <Text style={styles.modalTitle}>{confirmingMember?.member.name} entregou a quota</Text>
+                <Text style={styles.modalTitle}>
+                  {confirmingMember?.member.name} entregou a quota
+                </Text>
                 <Text style={styles.modalSubtitle}>
                   Isto só confirma na lista — o dinheiro dos outros não conta como teu, mesmo que passe pela tua mão até à entrega.
                 </Text>
-                <Pressable style={styles.modalOptionBtn} onPress={confirmPayment}>
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.modalOptionBtn,
+                    pressed && styles.btnPressedOpacity,
+                  ]}
+                  onPress={confirmPayment}
+                >
                   <Text style={styles.modalOptionText}>Confirmar que Pagou</Text>
                 </Pressable>
               </>
             )}
-            <Pressable onPress={() => setConfirmingMember(null)} hitSlop={10}>
+            <Pressable
+              onPress={() => setConfirmingMember(null)}
+              hitSlop={10}
+              style={({ pressed }) => [pressed && styles.btnPressedOpacity]}
+            >
               <Text style={styles.modalCancelText}>Cancelar</Text>
             </Pressable>
           </View>
@@ -368,18 +503,34 @@ export default function KixikilaDetalhe() {
       {/* Modal: Confirmar Payout Recebido */}
       <Modal visible={confirmingPayout} transparent animationType="fade">
         <View style={styles.modalOverlay}>
-          <View style={styles.modalBox}>
+          <View style={[styles.modalBox, { marginBottom: Math.max(insets.bottom, 16) }]}>
             <Text style={styles.modalTitle}>
               Recebeste {totalPayout.toLocaleString('pt-AO')} Kz
             </Text>
-            <Text style={styles.modalSubtitle}>Queres registar como entrada no teu caixa?</Text>
+            <Text style={styles.modalSubtitle}>
+              Queres registar como entrada no teu caixa?
+            </Text>
 
-            <Pressable style={styles.modalOptionBtn} onPress={() => confirmPayout(true)}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.modalOptionBtn,
+                pressed && styles.btnPressedOpacity,
+              ]}
+              onPress={() => confirmPayout(true)}
+            >
               <Text style={styles.modalOptionText}>Sim, registar</Text>
             </Pressable>
 
-            <Pressable style={styles.modalOptionBtnSecondary} onPress={() => confirmPayout(false)}>
-              <Text style={styles.modalOptionTextSecondary}>Não, só avançar a ronda</Text>
+            <Pressable
+              style={({ pressed }) => [
+                styles.modalOptionBtnSecondary,
+                pressed && styles.cardPressed,
+              ]}
+              onPress={() => confirmPayout(false)}
+            >
+              <Text style={styles.modalOptionTextSecondary}>
+                Não, só avançar a ronda
+              </Text>
             </Pressable>
           </View>
         </View>
@@ -404,7 +555,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: theme.spacing.marginMobile,
-    paddingTop: theme.spacing.stackLg,
     paddingBottom: theme.spacing.stackMd,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.surfaceContainer,
@@ -417,15 +567,33 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  btnPressed: {
+    backgroundColor: theme.colors.surfaceContainerHigh,
+  },
+  btnPressedOpacity: {
+    opacity: 0.85,
+  },
+  cardPressed: {
+    backgroundColor: theme.colors.surfaceContainerHigh,
+  },
   headerTitle: {
     ...theme.typography.headlineMd,
     color: theme.colors.onBackground,
     fontSize: 18,
+    flex: 1,
+    textAlign: 'center',
+    marginHorizontal: 8,
+  },
+  headerActions: { flexDirection: 'row', gap: 12 },
+  iconActionBtn: {
+    width: 36,
+    height: 36,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   listContent: {
     paddingHorizontal: theme.spacing.marginMobile,
     paddingTop: theme.spacing.stackLg,
-    paddingBottom: 40,
   },
   mainCard: {
     backgroundColor: theme.colors.surfaceContainerLowest,
@@ -640,7 +808,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   actionBtn: {
-    height: 56, // Fat-Finger
+    height: 56,
     backgroundColor: theme.colors.primary,
     borderRadius: theme.rounded.full,
     flexDirection: 'row',
@@ -687,17 +855,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.colors.outlineVariant,
   },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
   modalTitle: {
     ...theme.typography.headlineMd,
     color: theme.colors.onBackground,
     fontSize: 18,
     fontWeight: '700',
-    flex: 1,
   },
   modalSubtitle: {
     ...theme.typography.bodyMd,
@@ -738,5 +900,30 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     paddingVertical: 12,
   },
-  headerActions: { flexDirection: 'row', gap: 16 },
+  memberNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  turnBadge: {
+    backgroundColor: theme.colors.surfaceContainerHigh,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: theme.rounded.full,
+  },
+  turnBadgeDone: {
+    backgroundColor: theme.colors.secondaryContainer ?? '#E8F5E9',
+  },
+  turnBadgeActive: {
+    backgroundColor: theme.colors.primaryContainer,
+  },
+  turnBadgeText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 10,
+  },
+  turnBadgeTextHighlight: {
+    color: theme.colors.onPrimaryContainer,
+  },
 });

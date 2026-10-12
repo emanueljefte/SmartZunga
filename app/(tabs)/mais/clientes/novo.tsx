@@ -17,10 +17,12 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const customerRepo = new CustomerRepository(db);
 
 export default function NovoClienteFornecedor() {
+  const insets = useSafeAreaInsets();
   const { type: initialType } = useLocalSearchParams<{ type?: 'cliente' | 'fornecedor' }>();
   const [type, setType] = useState<'cliente' | 'fornecedor'>(initialType ?? 'cliente');
   const [name, setName] = useState('');
@@ -46,6 +48,7 @@ export default function NovoClienteFornecedor() {
       setSaving(false);
     }
   }
+
   function handlePhoneChange(text: string) {
     setPhone(formatAngolaPhone(text));
   }
@@ -54,10 +57,15 @@ export default function NovoClienteFornecedor() {
     <DismissKeyboardView>
       <KeyboardAvoidingView
         style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
-        {/* 1. Header do Ecrã */}
-        <View style={styles.header}>
+        {/* 1. Header do Ecrã ajustado com Safe Area Insets */}
+        <View
+          style={[
+            styles.header,
+            { paddingTop: Math.max(insets.top, 16) },
+          ]}
+        >
           <Pressable style={styles.backBtn} onPress={() => router.back()} hitSlop={12}>
             <ArrowLeft size={22} color={theme.colors.onBackground} />
           </Pressable>
@@ -66,7 +74,10 @@ export default function NovoClienteFornecedor() {
         </View>
 
         <ScrollView
-          contentContainerStyle={styles.content}
+          contentContainerStyle={[
+            styles.content,
+            { paddingBottom: Math.max(insets.bottom, 16) + 100 },
+          ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
@@ -102,7 +113,7 @@ export default function NovoClienteFornecedor() {
 
           {/* 3. Input de Nome */}
           <View style={styles.inputGroup}>
-            <Text style={styles.label}>Nome Completo *</Text>
+            <Text style={styles.label}>Nome Completo <Text style={styles.required}>*</Text></Text>
             <View style={styles.inputWrapper}>
               <TextInput
                 style={styles.input}
@@ -118,8 +129,12 @@ export default function NovoClienteFornecedor() {
           {/* 4. Input de Telefone */}
           <View style={styles.inputGroup}>
             <Text style={styles.label}>Telefone (opcional)</Text>
-            <View style={styles.inputWrapper}>
-              <Phone size={18} color={theme.colors.outline} style={styles.inputIcon} />
+            <View style={[styles.inputWrapper, phoneError && styles.inputError]}>
+              <Phone
+                size={18}
+                color={phoneError ? theme.colors.error : theme.colors.outline}
+                style={styles.inputIcon}
+              />
               <TextInput
                 style={[styles.input, styles.inputWithIcon]}
                 placeholder="9XX XXX XXX"
@@ -136,14 +151,21 @@ export default function NovoClienteFornecedor() {
           </View>
         </ScrollView>
 
-        {/* 5. Botão de Guardar (Fat-Finger - 56px) */}
-        <View style={styles.footer}>
+        {/* 5. Botão de Guardar Fixo e Ajustado para Safe Area */}
+        <View
+          style={[
+            styles.footer,
+            { paddingBottom: Math.max(insets.bottom, theme.spacing.stackMd) },
+          ]}
+        >
           <Pressable
-            style={[styles.saveBtn, !canSave && styles.saveBtnDisabled]}
+            style={[styles.saveBtn, (!canSave || saving) && styles.saveBtnDisabled]}
             onPress={handleSave}
             disabled={!canSave || saving}
           >
-            <Text style={styles.saveBtnText}>{saving ? 'A guardar...' : 'Guardar Contacto'}</Text>
+            <Text style={styles.saveBtnText}>
+              {saving ? 'A guardar...' : 'Guardar Contacto'}
+            </Text>
             {canSave && !saving && <Check size={20} color={theme.colors.onPrimary} />}
           </Pressable>
         </View>
@@ -162,7 +184,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: theme.spacing.marginMobile,
-    paddingTop: theme.spacing.stackLg,
     paddingBottom: theme.spacing.stackMd,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.surfaceContainer,
@@ -182,13 +203,15 @@ const styles = StyleSheet.create({
   content: {
     paddingHorizontal: theme.spacing.marginMobile,
     paddingTop: theme.spacing.stackLg,
-    paddingBottom: 120,
   },
   label: {
     ...theme.typography.labelBold,
     color: theme.colors.onBackground,
     marginBottom: theme.spacing.stackSm,
   },
+  required: {
+    color: theme.colors.error,
+},
   typeRow: {
     flexDirection: 'row',
     gap: theme.spacing.stackSm,
@@ -253,7 +276,7 @@ const styles = StyleSheet.create({
     right: 0,
     backgroundColor: theme.colors.surfaceContainerLowest,
     paddingHorizontal: theme.spacing.marginMobile,
-    paddingVertical: theme.spacing.stackMd,
+    paddingTop: theme.spacing.stackMd,
     borderTopWidth: 1,
     borderTopColor: theme.colors.outlineVariant,
   },
@@ -273,6 +296,13 @@ const styles = StyleSheet.create({
     ...theme.typography.mobileAction,
     color: theme.colors.onPrimary,
   },
-  inputError: { borderWidth: 1, borderColor: theme.colors.error },
-  errorText: { color: theme.colors.error, fontSize: 12, marginTop: 4 },
+  inputError: {
+    borderWidth: 1,
+    borderColor: theme.colors.error,
+  },
+  errorText: {
+    color: theme.colors.error,
+    fontSize: 12,
+    marginTop: 4,
+  },
 });

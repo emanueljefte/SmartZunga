@@ -2,10 +2,11 @@ import { theme } from '@/src/constants/theme';
 import { db } from '@/src/db/client';
 import { InvoiceRepository } from '@/src/repositories/invoice.repository';
 import { getSettingValue } from '@/src/repositories/settings.repository';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as Print from 'expo-print';
-import { useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as Sharing from 'expo-sharing';
-import { AlertTriangle, CheckCircle, Clock, FileDown, Share2 } from 'lucide-react-native';
+import { AlertTriangle, ArrowLeft, CheckCircle, Clock, FileDown, XCircle } from 'lucide-react-native';
 import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
@@ -13,12 +14,12 @@ import {
   Modal,
   Pressable,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const invoiceRepo = new InvoiceRepository(db);
 
@@ -35,7 +36,8 @@ type InvoiceDetail = {
   number: number;
   total: number;
   createdAt: Date;
-  status: string;
+  status: string; // 'ativa' | 'cancelada'
+  cancelReason?: string | null;
   items: InvoiceItem[];
   paymentStatus: 'pago' | 'caderneta' | 'parcial';
   paidAmount: number;
@@ -43,21 +45,36 @@ type InvoiceDetail = {
 };
 
 export default function FaturaDetalhe() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const insets = useSafeAreaInsets();
+  const { id, returnTo } = useLocalSearchParams<{ id: string; returnTo?: string }>();
   const [invoice, setInvoice] = useState<InvoiceDetail | null>(null);
   const [businessName, setBusinessName] = useState('');
   const [generatingPdf, setGeneratingPdf] = useState(false);
-  const [showReturnModal, setShowReturnModal] = useState(false);
-  const [returnItem, setReturnItem] = useState<InvoiceItem | null>(null);
-  const [returnQty, setReturnQty] = useState('');
-  const [returnType, setReturnType] = useState<'dinheiro' | 'troca'>('dinheiro');
 
-  useFocusEffect(
-    useCallback(() => {
+  // Modais e ações de Anulação
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelling, setCancelling] = useState(false);
+
+  const fetchInvoiceData = useCallback(() => {
+    if (id) {
       invoiceRepo.findWithItems(id).then(setInvoice);
       getSettingValue('business_name').then((v) => setBusinessName(v ?? ''));
-    }, [id])
-  );
+    }
+  }, [id]);
+
+  useFocusEffect(fetchInvoiceData);
+
+  // Manipulador seguro para retroceder respeitando o 'returnTo'
+  const handleBack = useCallback(() => {
+    if (returnTo) {
+      router.replace(returnTo as any);
+    } else if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(tabs)/vendas' as any);
+    }
+  }, [returnTo]);
 
   if (!invoice) {
     return (
@@ -67,40 +84,44 @@ export default function FaturaDetalhe() {
     );
   }
 
-  // Partilha Rápida via Texto
-  async function handleShareText() {
-    if (!invoice) return
+  const isCancelled = invoice.status === 'cancelada';
 
-    const lines = invoice.items.map((i) => `${i.quantity}x ${i.productName} — ${i.subtotal.toLocaleString('pt-AO')} Kz`).join('\n');
-
-    const paymentLine = invoice.paymentStatus === 'pago'
-      ? `Total: ${invoice.total.toLocaleString('pt-AO')} Kz`
-      : `Valor: ${invoice.total.toLocaleString('pt-AO')} Kz\nPago: ${invoice.paidAmount.toLocaleString('pt-AO')} Kz\nFalta: ${(invoice.total - invoice.paidAmount).toLocaleString('pt-AO')} Kz`;
-
-    await Share.share({
-      message: `🧾 ${businessName || 'SmartZunga'}\nFatura #${invoice?.number}\n\n${lines}\n\n${paymentLine}`,
-    });
+  function getUnitSuffix(quantity: number): string {
+    return quantity === 1 ? 'unidade' : 'unidades';
   }
 
-  async function handleConfirmReturn() {
-    if (!returnItem) return;
-    const qty = Number(returnQty);
-    if (qty <= 0 || qty > returnItem.quantity) return;
-
-    const refundAmount = returnType === 'dinheiro' ? qty * returnItem.unitPrice : 0;
-    await invoiceRepo.processReturn(invoice!.id, returnItem.id, qty, refundAmount);
-    setShowReturnModal(false);
-    // recarregar fatura
+  async function handleCancelInvoice() {
+    if (!invoice || cancelling) return;
+    setCancelling(true);
+    try {
+      await invoiceRepo.cancelInvoice(invoice.id, cancelReason.trim() || 'Sem motivo especificado');
+      setShowCancelModal(false);
+      Alert.alert('Fatura anulada', 'O stock de todos os produtos foi reposto com sucesso.', [
+        {
+          text: 'OK',
+          onPress: () => {
+            if (returnTo) {
+              handleBack();
+            } else {
+              fetchInvoiceData();
+            }
+          },
+        },
+      ]);
+    } catch {
+      Alert.alert('Erro', 'Não foi possível anular a fatura.');
+    } finally {
+      setCancelling(false);
+    }
   }
 
-  // Geração e Partilha de PDF Formatado
   async function handleExportPDF() {
-    if (!invoice) return
+    if (!invoice) return;
 
     try {
       setGeneratingPdf(true);
 
-      const itemsHtml = invoice?.items
+      const itemsHtml = invoice.items
         .map(
           (i) => `
           <tr>
@@ -127,8 +148,9 @@ export default function FaturaDetalhe() {
               }
               .receipt-container {
                 width: 100%;
-                max-width: 380px; /* imita largura de recibo físico, mesmo em papel A4 */
+                max-width: 380px;
                 padding: 24px 20px;
+                position: relative;
               }
               .header { text-align: center; margin-bottom: 20px; }
               .title { font-size: 20px; font-weight: bold; margin: 0; color: #a63b00; }
@@ -136,69 +158,107 @@ export default function FaturaDetalhe() {
               .divider { border-top: 2px dashed #8d7166; margin: 15px 0; }
               table { width: 100%; border-collapse: collapse; margin-bottom: 15px; }
               .total-row { font-size: 18px; font-weight: bold; text-align: right; }
-              .footer { text-align: center; font-size: 12px; color: #8d7166; margin-top: 30px; }
+              .cancelled-watermark {
+                border: 2px solid #ba1a1a;
+                color: #ba1a1a;
+                text-align: center;
+                font-weight: bold;
+                padding: 8px;
+                margin-bottom: 15px;
+                text-transform: uppercase;
+                letter-spacing: 2px;
+                border-radius: 4px;
+              }
             </style>
           </head>
           <body>
             <div class="receipt-container">
-            <div class="header">
-              <div class="title">${businessName || 'SmartZunga'}</div>
-              <div class="subtitle">Comprovativo de Venda</div>
-              <div class="subtitle">Fatura #${invoice.number}</div>
-              <div class="subtitle">${new Date(invoice.createdAt).toLocaleDateString('pt-AO', {
-        day: '2-digit',
-        month: 'long',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      })}</div>
-            </div>
-
-            <div class="divider"></div>
-
-            <table>
-              <tbody>
-                ${itemsHtml}
-              </tbody>
-            </table>
-
-            <div class="divider"></div>
-
-            <div class="total-row">
-              Valor: ${invoice.total.toLocaleString('pt-AO')} Kz
-            </div>
-            ${invoice.paymentStatus !== 'pago' ? `
-              <div style="font-size: 14px; color: #594138; text-align: right; margin-top: 4px;">
-                Pago: ${invoice.paidAmount.toLocaleString('pt-AO')} Kz
+              ${isCancelled ? '<div class="cancelled-watermark">FATURA ANULADA</div>' : ''}
+              <div class="header">
+                <div class="title">${businessName || 'SmartZunga'}</div>
+                <div class="subtitle">Comprovativo de Venda</div>
+                <div class="subtitle">Fatura #${invoice.number}</div>
+                <div class="subtitle">${new Date(invoice.createdAt).toLocaleDateString('pt-AO', {
+                  day: '2-digit',
+                  month: 'long',
+                  year: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}</div>
               </div>
-              <div style="font-size: 14px; color: #ba1a1a; text-align: right; margin-top: 2px;">
-                Falta: ${(invoice.total - invoice.paidAmount).toLocaleString('pt-AO')} Kz
+
+              <div class="divider"></div>
+
+              <table>
+                <tbody>
+                  ${itemsHtml}
+                </tbody>
+              </table>
+
+              <div class="divider"></div>
+
+              <div class="total-row" style="${isCancelled ? 'text-decoration: line-through; color: #888;' : ''}">
+                Valor: ${invoice.total.toLocaleString('pt-AO')} Kz
               </div>
-            ` : ''}
+              ${
+                !isCancelled && invoice.paymentStatus !== 'pago'
+                  ? `
+                <div style="font-size: 14px; color: #594138; text-align: right; margin-top: 4px;">
+                  Pago: ${invoice.paidAmount.toLocaleString('pt-AO')} Kz
+                </div>
+                <div style="font-size: 14px; color: #ba1a1a; text-align: right; margin-top: 2px;">
+                  Falta: ${(invoice.total - invoice.paidAmount).toLocaleString('pt-AO')} Kz
+                </div>
+              `
+                  : ''
+              }
             </div>
           </body>
         </html>
       `;
 
-      const { uri } = await Print.printToFileAsync({ html: htmlContent });
-      
-      // const dateLabel = invoice.createdAt.toLocaleDateString('pt-AO', { day: '2-digit', month: '2-digit' }).replace('/', '-');
-      // const fileName = `Fatura_${invoice.number}_${dateLabel}.pdf`;
-      // const newUri = `${uri.substring(0, uri.lastIndexOf('/') + 1)}${fileName}`;
+      // 1. Gera o PDF temporário
+      const { uri: tempUri } = await Print.printToFileAsync({ html: htmlContent });
 
-      // const file = new File(uri);
-      // file.move(new File(newUri));
+      // 2. Prepara o nome amigável do ficheiro
+      const formattedNumber = String(invoice.number).padStart(5, '0');
+      const sanitizedBusiness = (businessName || 'SmartZunga')
+        .replace(/[^a-zA-Z0-9]/g, '_')
+        .replace(/_+/g, '_');
+      const formattedDate = new Date(invoice.createdAt).toISOString().split('T')[0];
 
-      await Sharing.shareAsync(uri, { UTI: '.pdf', mimeType: 'application/pdf' });
-    } catch (error) {
+      const friendlyFileName = `Fatura_${formattedNumber}_${sanitizedBusiness}_${formattedDate}.pdf`;
+      const targetUri = `${FileSystem.documentDirectory}${friendlyFileName}`;
+
+      // 3. Move o ficheiro gerado para o nome final
+      await FileSystem.moveAsync({
+        from: tempUri,
+        to: targetUri,
+      });
+
+      // 4. Compartilha/Exporta o ficheiro renomeado
+      await Sharing.shareAsync(targetUri, {
+        UTI: 'com.adobe.pdf',
+        mimeType: 'application/pdf',
+        dialogTitle: `Exportar ${friendlyFileName}`,
+      });
+    } catch {
       Alert.alert('Erro', 'Não foi possível gerar o PDF da fatura.');
     } finally {
       setGeneratingPdf(false);
     }
   }
 
-  // Helper para Badge do Estado de Pagamento
   const renderPaymentBadge = () => {
+    if (isCancelled) {
+      return (
+        <View style={[styles.statusBadge, styles.badgeError]}>
+          <XCircle size={14} color={theme.colors.onError} />
+          <Text style={[styles.statusBadgeText, { color: theme.colors.onError }]}>Fatura Anulada</Text>
+        </View>
+      );
+    }
+
     switch (invoice.paymentStatus) {
       case 'pago':
         return (
@@ -230,14 +290,35 @@ export default function FaturaDetalhe() {
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { paddingTop: insets.top }]}>
+      {/* Cabeçalho de Navegação */}
       <View style={styles.header}>
-        <Text style={styles.textTitle}>Fatura de Venda Emitida</Text>
+        <Pressable
+          style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
+          onPress={handleBack}
+          hitSlop={12}
+        >
+          <ArrowLeft size={22} color={theme.colors.onBackground} />
+        </Pressable>
+        <Text style={styles.textTitle}>Detalhes da Fatura</Text>
+        <View style={{ width: 40 }} />
       </View>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {/* Recibo Visual */}
-        <View style={styles.receiptCard}>
-          {/* Topo do Recibo */}
+
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={[styles.receiptCard, isCancelled && styles.receiptCardCancelled]}>
+          {isCancelled && (
+            <View style={styles.cancelledBanner}>
+              <Text style={styles.cancelledBannerText}>ANULADA</Text>
+              {invoice.cancelReason && (
+                <Text style={styles.cancelledReasonText}>Motivo: {invoice.cancelReason}</Text>
+              )}
+            </View>
+          )}
+
           <Text style={styles.businessName}>{businessName || 'SmartZunga'}</Text>
           <Text style={styles.invoiceNumber}>Fatura #{invoice.number}</Text>
           {invoice.customerName && (
@@ -253,12 +334,10 @@ export default function FaturaDetalhe() {
             })}
           </Text>
 
-          {/* Badge do Pagamento */}
           <View style={styles.badgeWrapper}>{renderPaymentBadge()}</View>
 
           <View style={styles.dashedDivider} />
 
-          {/* Itens do Recibo */}
           <View style={styles.itemsList}>
             {invoice.items.map((item) => (
               <View key={item.id} style={styles.itemRow}>
@@ -275,20 +354,23 @@ export default function FaturaDetalhe() {
 
           <View style={styles.dashedDivider} />
 
-          {/* Total do Recibo */}
           <View style={styles.totalRow}>
             <Text style={styles.totalLabel}>Valor da Fatura</Text>
-            <Text style={styles.totalValue}>{invoice.total.toLocaleString('pt-AO')} Kz</Text>
+            <Text style={[styles.totalValue, isCancelled && styles.strikethroughText]}>
+              {invoice.total.toLocaleString('pt-AO')} Kz
+            </Text>
           </View>
 
-          {invoice.paymentStatus !== 'pago' && (
+          {!isCancelled && invoice.paymentStatus !== 'pago' && (
             <>
               <View style={styles.totalRowSecondary}>
                 <Text style={styles.totalLabelSecondary}>Pago agora</Text>
-                <Text style={styles.totalValueSecondary}>{invoice.paidAmount.toLocaleString('pt-AO')} Kz</Text>
+                <Text style={styles.totalValueSecondary}>
+                  {invoice.paidAmount.toLocaleString('pt-AO')} Kz
+                </Text>
               </View>
               <View style={styles.totalRowSecondary}>
-                <Text style={[styles.totalLabelSecondary, styles.pendingLabel]}>Falta receber</Text>
+                <Text style={[styles.totalLabelSecondary, styles.pendingLabel]}>Falta pagar</Text>
                 <Text style={[styles.totalValueSecondary, styles.pendingValue]}>
                   {(invoice.total - invoice.paidAmount).toLocaleString('pt-AO')} Kz
                 </Text>
@@ -300,24 +382,29 @@ export default function FaturaDetalhe() {
         </View>
       </ScrollView>
 
-      {/* Barra de Ações Inferior (Fat-Finger Friendly - 56px) */}
-      <View style={styles.footerBar}>
-        {/* <Pressable style={styles.returnBtn} onPress={() => setShowReturnModal(true)}>
-          <RotateCcw size={16} color={theme.colors.error} />
-          <Text style={styles.returnBtnText}>Registar Devolução</Text>
-        </Pressable> */}
+      {/* Barra de Ações Inferior */}
+      <View style={[styles.footerBar, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+        {!isCancelled ? (
+          <Pressable
+            style={({ pressed }) => [styles.secondaryActionBtn, pressed && styles.pressed]}
+            onPress={() => setShowCancelModal(true)}
+          >
+            <XCircle color={theme.colors.error} size={18} />
+            <Text style={styles.secondaryActionText}>Anular Fatura</Text>
+          </Pressable>
+        ) : (
+          <View style={[styles.secondaryActionBtn, { opacity: 0.5, backgroundColor: theme.colors.surfaceContainerLow }]}>
+            <XCircle color={theme.colors.outline} size={18} />
+            <Text style={[styles.secondaryActionText, { color: theme.colors.outline }]}>Fatura Anulada</Text>
+          </View>
+        )}
 
         <Pressable
-          style={styles.secondaryActionBtn}
-          onPress={handleShareText}
-          disabled={generatingPdf}
-        >
-          <Share2 color={theme.colors.onPrimaryContainer} size={18} />
-          <Text style={styles.secondaryActionText}>Partilhar</Text>
-        </Pressable>
-
-        <Pressable
-          style={styles.primaryActionBtn}
+          style={({ pressed }) => [
+            styles.primaryActionBtn,
+            generatingPdf && { opacity: 0.7 },
+            pressed && !generatingPdf && styles.pressed,
+          ]}
           onPress={handleExportPDF}
           disabled={generatingPdf}
         >
@@ -332,30 +419,52 @@ export default function FaturaDetalhe() {
         </Pressable>
       </View>
 
-      <Modal visible={showReturnModal} transparent animationType="fade">
+      {/* Modal de Anulação */}
+      <Modal visible={showCancelModal} transparent animationType="fade">
         <View style={styles.modalOverlay}>
           <View style={styles.modalBox}>
-            <Text style={styles.modalTitle}>Registar Devolução</Text>
-            <Text style={styles.modalSubtitle}>{returnItem?.productName}</Text>
+            <Text style={styles.modalTitle}>Anular Fatura #{invoice?.number}</Text>
+            <Text style={styles.modalSubtitle}>Isto vai repor o stock destes produtos no teu inventário:</Text>
 
-            <Text style={styles.modalLabel}>Quantidade devolvida</Text>
-            <TextInput style={styles.modalInput} keyboardType="numeric" value={returnQty} onChangeText={setReturnQty} placeholder="0" placeholderTextColor={theme.colors.outline} />
+            <ScrollView style={{ maxHeight: 180 }}>
+              {invoice?.items.map((item) => (
+                <View key={item.id} style={styles.cancelItemRow}>
+                  <Text style={styles.cancelItemName}>{item.productName}</Text>
+                  <Text style={styles.cancelItemQty}>
+                    +{item.quantity} {getUnitSuffix(item.quantity)}
+                  </Text>
+                </View>
+              ))}
+            </ScrollView>
 
-            <View style={styles.typeRow}>
-              <Pressable style={[styles.typeChip, returnType === 'dinheiro' && styles.typeChipActive]} onPress={() => setReturnType('dinheiro')}>
-                <Text style={[styles.typeChipText, returnType === 'dinheiro' && styles.typeChipTextActive]}>Devolvi o dinheiro</Text>
-              </Pressable>
-              <Pressable style={[styles.typeChip, returnType === 'troca' && styles.typeChipActive]} onPress={() => setReturnType('troca')}>
-                <Text style={[styles.typeChipText, returnType === 'troca' && styles.typeChipTextActive]}>Troquei por outro produto</Text>
-              </Pressable>
-            </View>
+            <Text style={styles.modalLabel}>Motivo da anulação (opcional)</Text>
+            <TextInput
+              style={styles.modalInput}
+              placeholder="Ex: erro na contagem / cliente desistiu"
+              placeholderTextColor={theme.colors.outline}
+              value={cancelReason}
+              onChangeText={setCancelReason}
+            />
 
             <View style={styles.modalActions}>
-              <Pressable style={styles.modalCancel} onPress={() => setShowReturnModal(false)}>
-                <Text style={styles.modalCancelText}>Cancelar</Text>
+              <Pressable
+                style={({ pressed }) => [styles.modalCancel, pressed && styles.pressed]}
+                onPress={() => setShowCancelModal(false)}
+              >
+                <Text style={styles.modalCancelText}>Voltar</Text>
               </Pressable>
-              <Pressable style={styles.modalConfirm} onPress={handleConfirmReturn}>
-                <Text style={styles.modalConfirmText}>Confirmar</Text>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.modalConfirmDanger,
+                  cancelling && { opacity: 0.6 },
+                  pressed && !cancelling && styles.pressed,
+                ]}
+                onPress={handleCancelInvoice}
+                disabled={cancelling}
+              >
+                <Text style={styles.modalConfirmText}>
+                  {cancelling ? 'A anular...' : 'Confirmar Anulação'}
+                </Text>
               </Pressable>
             </View>
           </View>
@@ -373,16 +482,21 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: theme.spacing.marginMobile,
+    paddingVertical: theme.spacing.stackMd,
+  },
+  backBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: theme.rounded.full,
+    backgroundColor: theme.colors.surfaceContainerLow,
     justifyContent: 'center',
-    gap: theme.spacing.stackSm,
-    paddingTop: 40,
-    paddingBottom: 12,
+    alignItems: 'center',
   },
   textTitle: {
+    ...theme.typography.headlineMd,
     color: theme.colors.onBackground,
-    fontSize: 22,
-    fontWeight: '700',
-    paddingHorizontal: 20,
   },
   centered: {
     flex: 1,
@@ -392,8 +506,8 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: theme.spacing.marginMobile,
-    paddingTop: theme.spacing.stackLg,
-    paddingBottom: 110,
+    paddingTop: theme.spacing.stackMd,
+    paddingBottom: 120,
   },
   receiptCard: {
     backgroundColor: theme.colors.surfaceContainerLowest,
@@ -406,6 +520,28 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.08,
     shadowRadius: 6,
+  },
+  receiptCardCancelled: {
+    borderColor: theme.colors.error,
+    backgroundColor: theme.colors.surfaceContainerLowest,
+  },
+  cancelledBanner: {
+    backgroundColor: theme.colors.errorContainer,
+    borderRadius: theme.rounded.sm,
+    padding: 10,
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  cancelledBannerText: {
+    color: theme.colors.onErrorContainer,
+    fontWeight: '800',
+    fontSize: 16,
+    letterSpacing: 1.5,
+  },
+  cancelledReasonText: {
+    color: theme.colors.onErrorContainer,
+    fontSize: 12,
+    marginTop: 2,
   },
   businessName: {
     ...theme.typography.headlineLg,
@@ -424,6 +560,12 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: 13,
     marginTop: 2,
+  },
+  customerNameText: {
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 13,
+    marginTop: 2,
+    textAlign: 'center',
   },
   badgeWrapper: {
     alignItems: 'center',
@@ -445,6 +587,9 @@ const styles = StyleSheet.create({
   },
   badgeDanger: {
     backgroundColor: theme.colors.errorContainer,
+  },
+  badgeError: {
+    backgroundColor: theme.colors.error,
   },
   statusBadgeText: {
     ...theme.typography.labelBold,
@@ -498,6 +643,20 @@ const styles = StyleSheet.create({
     fontSize: 28,
     color: theme.colors.primary,
   },
+  strikethroughText: {
+    textDecorationLine: 'line-through',
+    color: theme.colors.outline,
+  },
+  totalRowSecondary: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 6,
+  },
+  totalLabelSecondary: { color: theme.colors.onSurfaceVariant, fontSize: 13 },
+  totalValueSecondary: { color: theme.colors.onSurface, fontSize: 14, fontWeight: '600' },
+  pendingLabel: { color: theme.colors.error },
+  pendingValue: { color: theme.colors.error, fontWeight: '700' },
   receiptFooter: {
     ...theme.typography.bodyMd,
     color: theme.colors.outline,
@@ -513,24 +672,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     backgroundColor: theme.colors.surfaceContainerLowest,
     paddingHorizontal: theme.spacing.marginMobile,
-    paddingVertical: theme.spacing.stackMd,
+    paddingTop: theme.spacing.stackMd,
     gap: theme.spacing.stackSm,
     borderTopWidth: 1,
     borderTopColor: theme.colors.outlineVariant,
-  },
-  homeBtn: {
-    width: 56,
-    height: 56,
-    borderRadius: theme.rounded.md,
-    backgroundColor: theme.colors.surfaceContainerLow,
-    justifyContent: 'center',
-    alignItems: 'center',
+    elevation: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
   },
   secondaryActionBtn: {
     flex: 1,
-    height: 56,
-    borderRadius: theme.rounded.md,
-    backgroundColor: theme.colors.primaryContainer,
+    height: 52,
+    borderRadius: theme.rounded.full,
+    backgroundColor: theme.colors.errorContainer,
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
@@ -538,13 +694,13 @@ const styles = StyleSheet.create({
   },
   secondaryActionText: {
     ...theme.typography.mobileAction,
-    color: theme.colors.onPrimaryContainer,
-    fontSize: 15,
+    color: theme.colors.onErrorContainer,
+    fontSize: 14,
   },
   primaryActionBtn: {
     flex: 1.2,
-    height: 56,
-    borderRadius: theme.rounded.md,
+    height: 52,
+    borderRadius: theme.rounded.full,
     backgroundColor: theme.colors.primary,
     flexDirection: 'row',
     justifyContent: 'center',
@@ -554,24 +710,7 @@ const styles = StyleSheet.create({
   primaryActionText: {
     ...theme.typography.mobileAction,
     color: theme.colors.onPrimary,
-    fontSize: 15,
-  },
-  totalRowSecondary: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 6,
-  },
-  totalLabelSecondary: { color: theme.colors.onSurfaceVariant, fontSize: 13 },
-  totalValueSecondary: { color: theme.colors.onSurface, fontSize: 14, fontWeight: '600' },
-  pendingLabel: { color: theme.colors.error },
-  pendingValue: { color: theme.colors.error, fontWeight: '700' },
-  customerNameText: { color: theme.colors.onSurfaceVariant, fontSize: 13, marginTop: 2, textAlign: 'center' },
-  modalLabel: {
-    color: theme.colors.onSurfaceVariant,
-    fontSize: 13,
-    marginTop: 12,
-    marginBottom: 6,
+    fontSize: 14,
   },
   modalOverlay: {
     flex: 1,
@@ -581,52 +720,39 @@ const styles = StyleSheet.create({
   },
   modalBox: {
     backgroundColor: theme.colors.surfaceContainerLowest,
-    borderRadius: 20,
-    padding: 20,
+    borderRadius: theme.rounded.default,
+    padding: theme.spacing.stackLg,
     width: '88%',
     maxHeight: '80%',
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
   },
   modalTitle: {
     color: theme.colors.onSurface,
     fontSize: 16,
     fontWeight: '700',
-    marginBottom: 12,
+    marginBottom: 8,
   },
   modalSubtitle: {
     color: theme.colors.onSurfaceVariant,
     fontSize: 13,
     marginBottom: 16,
   },
-  modalInput: {
-    backgroundColor: theme.colors.surfaceContainer,
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    fontSize: 16,
-    color: theme.colors.onSurface,
-  },
-  typeRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginBottom: 8,
-  },
-  typeChip: {
-    flex: 1,
-    backgroundColor: theme.colors.surfaceContainerLow,
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  typeChipActive: {
-    backgroundColor: theme.colors.primary,
-  },
-  typeChipText: {
+  modalLabel: {
     color: theme.colors.onSurfaceVariant,
     fontSize: 13,
-    fontWeight: '600',
+    marginTop: 12,
+    marginBottom: 6,
   },
-  typeChipTextActive: {
-    color: theme.colors.onPrimary,
+  modalInput: {
+    backgroundColor: theme.colors.surfaceContainerLow,
+    borderRadius: theme.rounded.default,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: theme.colors.onSurface,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
   },
   modalActions: {
     flexDirection: 'row',
@@ -635,9 +761,9 @@ const styles = StyleSheet.create({
   },
   modalCancel: {
     flex: 1,
-    backgroundColor: theme.colors.surfaceContainer,
-    borderRadius: 12,
-    paddingVertical: 14,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    borderRadius: theme.rounded.default,
+    paddingVertical: 12,
     alignItems: 'center',
   },
   modalCancelText: {
@@ -645,11 +771,11 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
   },
-  modalConfirm: {
+  modalConfirmDanger: {
     flex: 1,
-    backgroundColor: theme.colors.primary,
-    borderRadius: 12,
-    paddingVertical: 14,
+    backgroundColor: theme.colors.error,
+    borderRadius: theme.rounded.default,
+    paddingVertical: 12,
     alignItems: 'center',
   },
   modalConfirmText: {
@@ -657,5 +783,16 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
   },
-
+  cancelItemRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.outlineVariant,
+  },
+  cancelItemName: { color: theme.colors.onSurface, fontSize: 14 },
+  cancelItemQty: { color: theme.colors.primary, fontSize: 14, fontWeight: '600' },
+  pressed: {
+    opacity: 0.75,
+  },
 });

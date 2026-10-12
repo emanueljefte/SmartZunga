@@ -1,8 +1,9 @@
+import { AppAlertModal } from '@/src/components/AppAlertModal';
 import { DismissKeyboardView } from '@/src/components/DismissKeyboardView';
 import { theme } from '@/src/constants/theme';
 import { db } from '@/src/db/client';
 import { SavingsRepository } from '@/src/repositories/savings.repository';
-import { getSettingValue } from '@/src/repositories/settings.repository';
+import { getSettingValue, setSettingValue } from '@/src/repositories/settings.repository';
 import { router, useFocusEffect } from 'expo-router';
 import {
   ArrowDown,
@@ -14,11 +15,10 @@ import {
   PiggyBank,
   PlusCircle,
   RefreshCw,
-  X
+  X,
 } from 'lucide-react-native';
 import { useCallback, useState } from 'react';
 import {
-  Alert,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -30,6 +30,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const savingsRepo = new SavingsRepository(db);
 
@@ -44,7 +45,18 @@ type Transaction = {
   createdAt: Date;
 };
 
+type AlertState = {
+  visible: boolean;
+  title: string;
+  message: string;
+  type?: 'info' | 'success' | 'warning' | 'danger';
+  confirmText?: string;
+  cancelText?: string;
+  onConfirm?: () => void;
+};
+
 export default function Poupanca() {
+  const insets = useSafeAreaInsets();
 
   const [settings, setSettings] = useState({ percentage: 10, enabled: true });
 
@@ -63,9 +75,20 @@ export default function Poupanca() {
   const [goalAmount, setGoalAmount] = useState('');
   const [businessName, setBusinessName] = useState('SmartZunga');
 
+  // Estado centralizado para controlo do AppAlertModal
+  const [alertConfig, setAlertConfig] = useState<AlertState>({
+    visible: false,
+    title: '',
+    message: '',
+  });
+
   useFocusEffect(
     useCallback(() => {
-      load();
+      load().then((freshGoal) => {
+        if (freshGoal && freshGoal.percentage >= 100) {
+          checkGoalReachedNotification(freshGoal);
+        }
+      });
     }, [])
   );
 
@@ -87,15 +110,75 @@ export default function Poupanca() {
       setGoalTitle(g.title);
       setGoalAmount(String(g.targetAmount));
     }
+    return g;
+  }
+
+  async function checkGoalReachedNotification(currentGoal?: Goal) {
+    const activeGoal = currentGoal ?? goal;
+    const alreadyNotified = await getSettingValue('goal_reached_notified');
+    if (alreadyNotified === 'true' || !activeGoal) return;
+
+    showAlert({
+      title: 'Meta atingida! 🎉',
+      message: `Já tens a meta "${activeGoal.title}" completa. A poupança automática vai continuar a acumular, mas não é mais deduzida para esta meta.`,
+      type: 'success',
+      confirmText: 'Entendido',
+    });
+
+    await setSettingValue('goal_reached_notified', 'true');
+  }
+
+  function showAlert(config: Omit<AlertState, 'visible'>) {
+    setAlertConfig({
+      ...config,
+      visible: true,
+    });
+  }
+
+  function hideAlert() {
+    setAlertConfig((prev) => ({ ...prev, visible: false }));
+  }
+
+  async function executeSaveGoal() {
+    const amount = Number(goalAmount);
+    await savingsRepo.setGoal(goalTitle.trim(), amount);
+    await setSettingValue('goal_reached_notified', 'false');
+    setShowGoalModal(false);
+    await load();
+  }
+
+  function handleCloseGoalModal() {
+    if (goal) {
+      setGoalTitle(goal.title);
+      setGoalAmount(String(goal.targetAmount));
+    } else {
+      setGoalTitle('');
+      setGoalAmount('');
+    }
+    setShowGoalModal(false);
   }
 
   async function handleSaveGoal() {
     const amount = Number(goalAmount);
     if (!goalTitle.trim() || amount <= 0) return;
 
-    await savingsRepo.setGoal(goalTitle.trim(), amount);
-    setShowGoalModal(false);
-    await load();
+    // Se existe meta e ela ainda não foi atingida/cumprida
+    if (goal && (goal.percentage < 100 || goal.currentAmount < goal.targetAmount)) {
+      showAlert({
+        title: 'Substituir Meta Existente?',
+        message: `A meta anterior ("${goal.title}") ainda não foi cumprida ou o valor acumulado não foi levantado.\n\nAo guardar, o nome e o valor da meta serão sobrescritos. Desejas continuar?`,
+        type: 'warning',
+        confirmText: 'Sobrescrever',
+        cancelText: 'Cancelar',
+        onConfirm: async () => {
+          hideAlert();
+          await executeSaveGoal();
+        },
+      });
+      return;
+    }
+
+    await executeSaveGoal();
   }
 
   async function handleDeposit() {
@@ -108,7 +191,12 @@ export default function Poupanca() {
       setShowDeposit(false);
       await load();
     } catch {
-      Alert.alert('Erro', 'Não foi possível efetuar o depósito.');
+      showAlert({
+        title: 'Erro',
+        message: 'Não foi possível efetuar o depósito.',
+        type: 'danger',
+        confirmText: 'Fechar',
+      });
     }
   }
 
@@ -117,7 +205,12 @@ export default function Poupanca() {
     if (amount <= 0) return;
 
     if (amount > balance) {
-      Alert.alert('Saldo insuficiente', 'Não tens esse valor guardado na poupança.');
+      showAlert({
+        title: 'Saldo insuficiente',
+        message: 'Não tens esse valor guardado na poupança.',
+        type: 'warning',
+        confirmText: 'Entendido',
+      });
       return;
     }
 
@@ -128,7 +221,12 @@ export default function Poupanca() {
       setShowWithdraw(false);
       await load();
     } catch {
-      Alert.alert('Erro', 'Não foi possível efetuar o levantamento.');
+      showAlert({
+        title: 'Erro',
+        message: 'Não foi possível efetuar o levantamento.',
+        type: 'danger',
+        confirmText: 'Fechar',
+      });
     }
   }
 
@@ -138,10 +236,13 @@ export default function Poupanca() {
     setSettings({ percentage, enabled });
   }
 
+  const isDepositValid = Number(depositAmount) > 0;
+  const isWithdrawValid = Number(withdrawAmount) > 0 && Number(withdrawAmount) <= balance;
+
   return (
     <View style={styles.container}>
-      {/* 1. Header do Brand ZungaFacil */}
-      <View style={styles.header}>
+      {/* Header com Safe Area Inset Superior */}
+      <View style={[styles.header, { paddingTop: Math.max(insets.top, 16) }]}>
         <Pressable style={styles.backBtn} onPress={() => router.back()} hitSlop={12}>
           <ArrowLeft size={22} color={theme.colors.onBackground} />
         </Pressable>
@@ -153,11 +254,14 @@ export default function Poupanca() {
         keyboardShouldPersistTaps="handled"
         data={history}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={[
+          styles.listContent,
+          { paddingBottom: Math.max(insets.bottom, 20) + 40 },
+        ]}
         showsVerticalScrollIndicator={false}
         ListHeaderComponent={
           <>
-            {/* 2. Card Principal: Saldo da Poupança */}
+            {/* Card Principal: Saldo da Poupança */}
             <View style={styles.balanceCard}>
               <View style={styles.balanceTitleRow}>
                 <PiggyBank size={18} color={theme.colors.tertiary} />
@@ -169,7 +273,6 @@ export default function Poupanca() {
                 <Text style={styles.balanceCurrency}>Kz</Text>
               </Text>
 
-              {/* Botão Depositar */}
               <Pressable
                 style={styles.primaryDepositBtn}
                 onPress={() => setShowDeposit(true)}
@@ -178,7 +281,6 @@ export default function Poupanca() {
                 <Text style={styles.primaryDepositBtnText}>Depositar</Text>
               </Pressable>
 
-              {/* Botão Levantamento Manual */}
               <Pressable
                 style={styles.secondaryWithdrawBtn}
                 onPress={() => setShowWithdraw(true)}
@@ -190,7 +292,7 @@ export default function Poupanca() {
               </Pressable>
             </View>
 
-            {/* 3. Card Poupança Automática */}
+            {/* Card Poupança Automática */}
             <View style={styles.cardSection}>
               <View style={styles.autoSavingsRow}>
                 <View style={styles.autoSavingsLeft}>
@@ -227,7 +329,7 @@ export default function Poupanca() {
               </View>
             </View>
 
-            {/* 4. Card Próximo Objetivo */}
+            {/* Card Próximo Objetivo */}
             {goal ? (
               <Pressable style={styles.cardSection} onPress={() => setShowGoalModal(true)}>
                 <View style={styles.goalHeader}>
@@ -261,7 +363,6 @@ export default function Poupanca() {
               </Pressable>
             )}
 
-            {/* 5. Título da Seção Atividade Recente */}
             <Text style={styles.sectionTitle}>Atividade Recente</Text>
           </>
         }
@@ -320,7 +421,7 @@ export default function Poupanca() {
       {/* Modal: Depositar */}
       <Modal visible={showDeposit} transparent animationType="fade">
         <View style={styles.modalOverlay}>
-          <View style={styles.modalBox}>
+          <View style={[styles.modalBox, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Depositar na Poupança</Text>
               <Pressable onPress={() => setShowDeposit(false)} hitSlop={10}>
@@ -341,7 +442,11 @@ export default function Poupanca() {
               />
             </View>
 
-            <Pressable style={styles.modalPrimaryBtn} onPress={handleDeposit}>
+            <Pressable
+              style={[styles.modalPrimaryBtn, !isDepositValid && styles.modalPrimaryBtnDisabled]}
+              onPress={handleDeposit}
+              disabled={!isDepositValid}
+            >
               <Text style={styles.modalPrimaryBtnText}>Confirmar Depósito</Text>
             </Pressable>
           </View>
@@ -357,7 +462,7 @@ export default function Poupanca() {
             keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
           >
             <View style={styles.modalOverlay}>
-              <View style={styles.modalBox}>
+              <View style={[styles.modalBox, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
                 <View style={styles.modalHeader}>
                   <Text style={styles.modalTitle}>Levantar da Poupança</Text>
                   <Pressable onPress={() => setShowWithdraw(false)} hitSlop={10}>
@@ -390,7 +495,11 @@ export default function Poupanca() {
                   onChangeText={setWithdrawReason}
                 />
 
-                <Pressable style={styles.modalPrimaryBtn} onPress={handleWithdraw}>
+                <Pressable
+                  style={[styles.modalPrimaryBtn, !isWithdrawValid && styles.modalPrimaryBtnDisabled]}
+                  onPress={handleWithdraw}
+                  disabled={!isWithdrawValid}
+                >
                   <Text style={styles.modalPrimaryBtnText}>Confirmar Levantamento</Text>
                 </Pressable>
               </View>
@@ -402,7 +511,7 @@ export default function Poupanca() {
       {/* Modal: Definições da Poupança */}
       <Modal visible={showSettings} transparent animationType="fade">
         <View style={styles.modalOverlay}>
-          <View style={styles.modalBox}>
+          <View style={[styles.modalBox, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Configurar Poupança</Text>
               <Pressable onPress={() => setShowSettings(false)} hitSlop={10}>
@@ -414,7 +523,7 @@ export default function Poupanca() {
               <Text style={styles.switchModalLabel}>Reservar automaticamente</Text>
               <Switch
                 value={settings.enabled}
-                onValueChange={(val) => setSettings((prev) => ({ ...prev, enabled: val }))} // só atualiza estado local, não grava ainda
+                onValueChange={(val) => setSettings((prev) => ({ ...prev, enabled: val }))}
                 trackColor={{ false: theme.colors.surfaceContainerHigh, true: theme.colors.primary }}
                 thumbColor={theme.colors.onPrimary}
               />
@@ -432,7 +541,7 @@ export default function Poupanca() {
             <Pressable
               style={styles.modalPrimaryBtn}
               onPress={async () => {
-                await handleSaveSettings(settings.enabled); // grava percentagem + enabled juntos, de facto
+                await handleSaveSettings(settings.enabled);
                 setShowSettings(false);
               }}
             >
@@ -442,7 +551,7 @@ export default function Poupanca() {
         </View>
       </Modal>
 
-      {/* Modal de definição/edição de meta — novo, mesmo padrão dos outros modais */}
+      {/* Modal: Definição/Edição de Meta */}
       <Modal visible={showGoalModal} transparent animationType="fade">
         <DismissKeyboardView>
           <KeyboardAvoidingView
@@ -451,10 +560,11 @@ export default function Poupanca() {
             keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
           >
             <View style={styles.modalOverlay}>
-              <View style={styles.modalBox}>
+              <View style={[styles.modalBox, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
                 <View style={styles.modalHeader}>
                   <Text style={styles.modalTitle}>Meta de Poupança</Text>
-                  <Pressable onPress={() => setShowGoalModal(false)} hitSlop={10}>
+                  {/* Chamar handleCloseGoalModal ao em vez de apenas setShowGoalModal(false) */}
+                  <Pressable onPress={handleCloseGoalModal} hitSlop={10}>
                     <X size={20} color={theme.colors.onSurfaceVariant} />
                   </Pressable>
                 </View>
@@ -482,7 +592,10 @@ export default function Poupanca() {
                 </View>
 
                 <Pressable
-                  style={[styles.modalPrimaryBtn, (!goalTitle.trim() || Number(goalAmount) <= 0) && styles.modalPrimaryBtnDisabled]}
+                  style={[
+                    styles.modalPrimaryBtn,
+                    (!goalTitle.trim() || Number(goalAmount) <= 0) && styles.modalPrimaryBtnDisabled,
+                  ]}
                   onPress={handleSaveGoal}
                   disabled={!goalTitle.trim() || Number(goalAmount) <= 0}
                 >
@@ -494,6 +607,18 @@ export default function Poupanca() {
           </KeyboardAvoidingView>
         </DismissKeyboardView>
       </Modal>
+
+      {/* AppAlertModal Personalizado */}
+      <AppAlertModal
+        visible={alertConfig.visible}
+        title={alertConfig.title}
+        message={alertConfig.message}
+        type={alertConfig.type}
+        confirmText={alertConfig.confirmText}
+        cancelText={alertConfig.cancelText}
+        onConfirm={alertConfig.onConfirm ?? hideAlert}
+        onCancel={hideAlert}
+      />
     </View>
   );
 }
@@ -508,7 +633,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: theme.spacing.marginMobile,
-    paddingTop: theme.spacing.stackLg,
     paddingBottom: theme.spacing.stackMd,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.surfaceContainer,
@@ -527,35 +651,9 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: '700',
   },
-  headerUserBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: theme.rounded.full,
-    backgroundColor: theme.colors.surfaceContainerLow,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  headerBrandTitle: {
-    ...theme.typography.headlineLg,
-    color: theme.colors.onBackground,
-    fontSize: 22,
-    fontWeight: '800',
-  },
-  headerBrandAccent: {
-    color: theme.colors.primaryFixedDim,
-  },
-  headerNotifBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: theme.rounded.full,
-    backgroundColor: theme.colors.surfaceContainerLow,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
   listContent: {
     paddingHorizontal: theme.spacing.marginMobile,
     paddingTop: theme.spacing.stackLg,
-    paddingBottom: 40,
   },
   balanceCard: {
     backgroundColor: theme.colors.surfaceContainerLowest,
@@ -868,13 +966,18 @@ const styles = StyleSheet.create({
     color: theme.colors.onPrimary,
     fontSize: 15,
   },
-  modalHint: { color: theme.colors.onSurfaceVariant, fontSize: 12, marginTop: 4, marginBottom: 4 },
-  goalAmountText: { color: theme.colors.onSurfaceVariant, fontSize: 12, marginTop: 6 },
-  modalPrimaryBtnDisabled: { backgroundColor: theme.colors.surfaceContainer },
-  appName: {
-    ...theme.typography.headlineMd,
-    color: theme.colors.primary,
-    fontSize: 20,
-    fontWeight: '700',
+  modalHint: {
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 12,
+    marginTop: 4,
+    marginBottom: 4,
+  },
+  goalAmountText: {
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 12,
+    marginTop: 6,
+  },
+  modalPrimaryBtnDisabled: {
+    backgroundColor: theme.colors.surfaceContainerHigh,
   },
 });

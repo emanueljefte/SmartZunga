@@ -1,3 +1,4 @@
+import { AlertConfig, AppAlertModal } from '@/src/components/AppAlertModal';
 import { AvatarInitials } from '@/src/components/AvatarInitials';
 import { SkeletonList } from '@/src/components/SkeletonList';
 import { theme } from '@/src/constants/theme';
@@ -19,11 +20,11 @@ import {
   Package,
   PiggyBank,
   RefreshCw,
+  ShieldOff,
 } from 'lucide-react-native';
 import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -31,10 +32,13 @@ import {
   Text,
   View
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const savingsRepo = new SavingsRepository(db);
 
 export default function Definicoes() {
+  const insets = useSafeAreaInsets();
+
   const [auth, setAuth] = useState<AuthState | null>(null);
   const [biometricsEnabled, setBiometricsEnabled] = useState(false);
   const [biometricAvailable, setBiometricAvailable] = useState(false);
@@ -45,6 +49,13 @@ export default function Definicoes() {
   const [loading, setLoading] = useState(true);
   const [hasPinExists, setHasPinExists] = useState(false);
 
+  // Estado para controlo das modais com AppAlertModal
+  const [alertConfig, setAlertConfig] = useState<AlertConfig>({
+  visible: false,
+  title: '',
+  message: '',
+});
+
   useFocusEffect(
     useCallback(() => {
       loadData();
@@ -53,34 +64,54 @@ export default function Definicoes() {
 
   async function loadData() {
     setLoading(true);
-    const [authState, locked, biometricOk, threshold, savingsSettings, pinExists] = await Promise.all([
-      getAuthState(),
-      isLockEnabled(),
-      isBiometricAvailable(),
-      getLowStockThreshold(),
-      savingsRepo.getSettings(),
-      hasPin()
-    ]);
-    setAuth(authState);
-    setLastSyncedAt(authState.lastSyncedAt);
-    setBiometricsEnabled(locked);
-    setBiometricAvailable(biometricOk);
-    setStockAlertEnabled(threshold > 0);
-    setSavingsEnabled(savingsSettings.enabled);
-    setLoading(false);
-    setHasPinExists(pinExists);
-    setLoading(false);
+    try {
+      const [authState, locked, biometricOk, threshold, savingsSettings, pinExists] =
+        await Promise.all([
+          getAuthState(),
+          isLockEnabled(),
+          isBiometricAvailable(),
+          getLowStockThreshold(),
+          savingsRepo.getSettings(),
+          hasPin(),
+        ]);
+
+      setAuth(authState);
+      setLastSyncedAt(authState?.lastSyncedAt ?? null);
+      setBiometricsEnabled(locked);
+      setBiometricAvailable(biometricOk);
+      setStockAlertEnabled(threshold > 0);
+      setSavingsEnabled(savingsSettings.enabled);
+      setHasPinExists(pinExists);
+    } catch (e) {
+      // Tratamento gracioso de erro
+    } finally {
+      setLoading(false);
+    }
   }
+
+  const closeAlert = () => {
+    setAlertConfig((prev) => ({ ...prev, visible: false }));
+  };
 
   async function handleSync() {
     setSyncing(true);
     const net = await NetInfo.fetch();
     if (!net.isConnected) {
-      Alert.alert('Sem ligação', 'Precisas de internet para sincronizar.');
+      setAlertConfig({
+        visible: true,
+        title: 'Sem ligação',
+        message: 'Precisas de internet para sincronizar.',
+        type: 'warning',
+      });
       setSyncing(false);
       return;
     }
-    Alert.alert('Em breve', 'A sincronização com a nuvem ainda não está disponível nesta versão.');
+    setAlertConfig({
+      visible: true,
+      title: 'Em breve',
+      message: 'A sincronização com a nuvem ainda não está disponível nesta versão.',
+      type: 'info',
+    });
     setSyncing(false);
   }
 
@@ -95,28 +126,47 @@ export default function Definicoes() {
   }
 
   async function handleToggleStockAlert(value: boolean) {
-    // Se desligar, guarda threshold 0 (nunca alerta); se ligar, volta ao default de 5.
     await setLowStockThreshold(value ? 5 : 0);
     setStockAlertEnabled(value);
   }
 
   function handleLogout() {
-    Alert.alert('Terminar Sessão', 'Tens a certeza que desejas sair da tua conta?', [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Sair',
-        style: 'destructive',
-        onPress: async () => {
-          await logoutAccount();
-          router.replace('/(tabs)/mais/conta/login');
-        },
+    setAlertConfig({
+      visible: true,
+      title: 'Terminar Sessão',
+      message: 'Tens a certeza que desejas sair da tua conta?',
+      type: 'warning',
+      confirmText: 'Sair',
+      cancelText: 'Cancelar',
+      onConfirm: async () => {
+        closeAlert();
+        await logoutAccount();
+        router.replace('/(tabs)/mais/conta/login');
       },
-    ]);
+    });
   }
 
-  if (loading || !auth) {
+  function handleRemovePin() {
+  setAlertConfig({
+    visible: true,
+    title: 'Remover PIN',
+    message: 'Para remover a proteção, terás de confirmar o teu PIN atual no ecrã seguinte.',
+    type: 'warning',
+    confirmText: 'Continuar',
+    cancelText: 'Cancelar',
+    showCancel: true,
+    onCancel: closeAlert,
+    onConfirm: () => {
+      closeAlert();
+      // Navega para o ecrã de PIN passando o modo de remoção
+      router.push('/(tabs)/mais/definicoes/criar-pin?mode=remover');
+    },
+  });
+}
+
+  if (loading) {
     return (
-      <View style={styles.centered}>
+      <View style={[styles.centered, { paddingTop: insets.top }]}>
         <SkeletonList count={3} />
       </View>
     );
@@ -124,40 +174,70 @@ export default function Definicoes() {
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
-        <Pressable style={styles.backBtn} onPress={() => router.back()} hitSlop={12}>
+      {/* Header com padding seguro do Notch */}
+      <View style={[styles.header, { paddingTop: Math.max(insets.top, 16) + 4 }]}>
+        <Pressable
+          style={({ pressed }) => [styles.backBtn, pressed && styles.btnPressed]}
+          onPress={() => router.back()}
+          hitSlop={12}
+        >
           <ArrowLeft size={22} color={theme.colors.onBackground} />
         </Pressable>
         <Text style={styles.headerTitle}>Definições</Text>
         <View style={{ width: 40 }} />
       </View>
 
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <Pressable style={styles.profileCard} onPress={() => router.push('/(tabs)/mais/conta')}>
-          <AvatarInitials name={auth.name ?? 'U'} size={48} />
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: Math.max(insets.bottom, 16) + 40 },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
+        <Pressable
+          style={({ pressed }) => [styles.profileCard, pressed && styles.btnPressed]}
+          onPress={() => router.push('/(tabs)/mais/conta')}
+        >
+          <AvatarInitials name={auth?.name ?? 'U'} size={48} />
           <View style={styles.profileInfo}>
-            <Text style={styles.profileName} numberOfLines={1}>{auth.name || 'Sem conta'}</Text>
-            <Text style={styles.profilePhone}>{auth.phone ?? 'Toca para criar conta'}</Text>
+            <Text style={styles.profileName} numberOfLines={1}>
+              {auth?.name || 'Sem conta'}
+            </Text>
+            <Text style={styles.profilePhone}>{auth?.phone ?? 'Toca para criar conta'}</Text>
           </View>
           <ChevronRight size={18} color={theme.colors.outline} />
         </Pressable>
 
-        {auth.hasAccount && (
+        {auth?.hasAccount && (
           <>
             <Text style={styles.sectionHeaderTitle}>CONTA & SINCRONIZAÇÃO</Text>
             <View style={styles.sectionCard}>
               <View style={styles.syncRow}>
                 <View style={styles.syncLeft}>
                   <RefreshCw size={20} color={theme.colors.primary} />
-                  <View>
+                  <View style={styles.textContainer}>
                     <Text style={styles.rowTitle}>Sincronização de Conta</Text>
                     <Text style={styles.rowSubtitle}>
-                      {lastSyncedAt ? `Última: ${new Date(lastSyncedAt).toLocaleString('pt-AO')}` : 'Ainda não sincronizado'}
+                      {lastSyncedAt
+                        ? `Última: ${new Date(lastSyncedAt).toLocaleString('pt-AO')}`
+                        : 'Ainda não sincronizado'}
                     </Text>
                   </View>
                 </View>
-                <Pressable style={styles.syncChipBtn} onPress={handleSync} disabled={syncing}>
-                  {syncing ? <ActivityIndicator size="small" color={theme.colors.onPrimary} /> : <Text style={styles.syncChipBtnText}>Sincronizar</Text>}
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.syncChipBtn,
+                    pressed && styles.btnPressed,
+                  ]}
+                  onPress={handleSync}
+                  disabled={syncing}
+                >
+                  {syncing ? (
+                    <ActivityIndicator size="small" color={theme.colors.onPrimary} />
+                  ) : (
+                    <Text style={styles.syncChipBtnText}>Sincronizar</Text>
+                  )}
                 </Pressable>
               </View>
             </View>
@@ -167,15 +247,40 @@ export default function Definicoes() {
         <Text style={styles.sectionHeaderTitle}>SEGURANÇA</Text>
         <View style={styles.sectionCard}>
           <Pressable
-            style={styles.optionRow}
-            onPress={() => router.push(hasPinExists ? '/(tabs)/mais/definicoes/criar-pin?mode=trocar' : '/(tabs)/mais/definicoes/criar-pin')}
+            style={({ pressed }) => [styles.optionRow, pressed && styles.btnPressed]}
+            onPress={() =>
+              router.push(
+                hasPinExists
+                  ? '/(tabs)/mais/definicoes/criar-pin?mode=trocar'
+                  : '/(tabs)/mais/definicoes/criar-pin'
+              )
+            }
           >
             <View style={styles.rowLeft}>
               <Grid size={20} color={theme.colors.onSurfaceVariant} />
-              <Text style={styles.rowTitle}>{hasPinExists ? 'Alterar PIN' : 'Criar PIN'}</Text>
+              <Text style={styles.rowTitle}>
+                {hasPinExists ? 'Alterar PIN' : 'Criar PIN'}
+              </Text>
             </View>
             <ChevronRight size={18} color={theme.colors.outline} />
           </Pressable>
+
+          {hasPinExists && (
+            <>
+              <View style={styles.divider} />
+              <Pressable
+                style={({ pressed }) => [styles.optionRow, pressed && styles.btnPressed]}
+                onPress={handleRemovePin}
+              >
+                <View style={styles.rowLeft}>
+                  <ShieldOff size={20} color={theme.colors.error} />
+                  <Text style={[styles.rowTitle, { color: theme.colors.error }]}>
+                    Remover PIN
+                  </Text>
+                </View>
+              </Pressable>
+            </>
+          )}
 
           {biometricAvailable && (
             <>
@@ -183,7 +288,7 @@ export default function Definicoes() {
               <View style={styles.optionRow}>
                 <View style={styles.rowLeft}>
                   <Fingerprint size={20} color={theme.colors.onSurfaceVariant} />
-                  <View>
+                  <View style={styles.textContainer}>
                     <Text style={styles.rowTitle}>Pedir PIN ao Abrir</Text>
                     <Text style={styles.rowSubtitle}>Inclui impressão digital, se disponível</Text>
                   </View>
@@ -191,7 +296,10 @@ export default function Definicoes() {
                 <Switch
                   value={biometricsEnabled}
                   onValueChange={handleToggleBiometrics}
-                  trackColor={{ false: theme.colors.surfaceContainerHigh, true: theme.colors.primary }}
+                  trackColor={{
+                    false: theme.colors.surfaceContainerHigh,
+                    true: theme.colors.primary,
+                  }}
                   thumbColor={theme.colors.onPrimary}
                 />
               </View>
@@ -201,7 +309,7 @@ export default function Definicoes() {
 
         <Text style={styles.sectionHeaderTitle}>PREFERÊNCIAS</Text>
         <View style={styles.sectionCard}>
-          <Pressable style={styles.optionRow} disabled>
+          <View style={styles.optionRow}>
             <View style={styles.rowLeft}>
               <Globe size={20} color={theme.colors.onSurfaceVariant} />
               <Text style={styles.rowTitle}>Idioma</Text>
@@ -209,14 +317,14 @@ export default function Definicoes() {
             <View style={styles.rowRight}>
               <Text style={styles.valueText}>Português</Text>
             </View>
-          </Pressable>
+          </View>
 
           <View style={styles.divider} />
 
           <View style={styles.optionRow}>
             <View style={styles.rowLeft}>
               <Package size={20} color={theme.colors.primary} />
-              <View>
+              <View style={styles.textContainer}>
                 <Text style={styles.rowTitle}>Alertas de Stock Baixo</Text>
                 <Text style={styles.rowSubtitle}>Avisar no Início quando produto estiver a acabar</Text>
               </View>
@@ -224,19 +332,27 @@ export default function Definicoes() {
             <Switch
               value={stockAlertEnabled}
               onValueChange={handleToggleStockAlert}
-              trackColor={{ false: theme.colors.surfaceContainerHigh, true: theme.colors.primary }}
+              trackColor={{
+                false: theme.colors.surfaceContainerHigh,
+                true: theme.colors.primary,
+              }}
               thumbColor={theme.colors.onPrimary}
             />
           </View>
 
           <View style={styles.divider} />
 
-          <Pressable style={styles.optionRow} onPress={() => router.push('/(tabs)/mais/poupanca')}>
+          <Pressable
+            style={({ pressed }) => [styles.optionRow, pressed && styles.btnPressed]}
+            onPress={() => router.push('/(tabs)/mais/poupanca')}
+          >
             <View style={styles.rowLeft}>
               <PiggyBank size={20} color={theme.colors.tertiary} />
-              <View>
+              <View style={styles.textContainer}>
                 <Text style={styles.rowTitle}>Poupança Automática</Text>
-                <Text style={styles.rowSubtitle}>{savingsEnabled ? 'Ativa' : 'Desativada'} — configurar</Text>
+                <Text style={styles.rowSubtitle}>
+                  {savingsEnabled ? 'Ativa' : 'Desativada'} — configurar
+                </Text>
               </View>
             </View>
             <ChevronRight size={18} color={theme.colors.outline} />
@@ -244,7 +360,10 @@ export default function Definicoes() {
 
           <View style={styles.divider} />
 
-          <Pressable style={styles.optionRow} onPress={() => router.push('/(tabs)/mais/definicoes/notificacoes')}>
+          <Pressable
+            style={({ pressed }) => [styles.optionRow, pressed && styles.btnPressed]}
+            onPress={() => router.push('/(tabs)/mais/definicoes/notificacoes')}
+          >
             <View style={styles.rowLeft}>
               <Bell size={20} color={theme.colors.onSurfaceVariant} />
               <Text style={styles.rowTitle}>Notificações</Text>
@@ -253,13 +372,29 @@ export default function Definicoes() {
           </Pressable>
         </View>
 
-        {auth.hasAccount && (
-          <Pressable style={styles.logoutBtn} onPress={handleLogout}>
+        {auth?.hasAccount && (
+          <Pressable
+            style={({ pressed }) => [styles.logoutBtn, pressed && styles.btnPressed]}
+            onPress={handleLogout}
+          >
             <LogOut size={18} color={theme.colors.error} />
             <Text style={styles.logoutBtnText}>TERMINAR SESSÃO</Text>
           </Pressable>
         )}
       </ScrollView>
+
+      {/* Componente Modal personalizado para substituir o Alert nativo */}
+      <AppAlertModal
+  visible={alertConfig.visible}
+  title={alertConfig.title}
+  message={alertConfig.message}
+  type={alertConfig.type}
+  confirmText={alertConfig.confirmText}
+  cancelText={alertConfig.cancelText}
+  showCancel={alertConfig.showCancel}
+  onConfirm={alertConfig.onConfirm}
+  onCancel={alertConfig.onCancel ?? closeAlert}
+/>
     </View>
   );
 }
@@ -274,10 +409,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: theme.spacing.marginMobile,
-    paddingTop: theme.spacing.stackLg,
     paddingBottom: theme.spacing.stackMd,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.surfaceContainer,
+    backgroundColor: theme.colors.surfaceContainerLowest ?? '#ffffff',
   },
   backBtn: {
     width: 40,
@@ -296,7 +431,6 @@ const styles = StyleSheet.create({
   content: {
     paddingHorizontal: theme.spacing.marginMobile,
     paddingTop: theme.spacing.stackLg,
-    paddingBottom: 60,
   },
   profileCard: {
     flexDirection: 'row',
@@ -308,25 +442,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.colors.outlineVariant,
     gap: theme.spacing.stackMd,
-  },
-  avatarImage: {
-    width: 56,
-    height: 56,
-    borderRadius: theme.rounded.full,
-  },
-  avatarPlaceholder: {
-    width: 56,
-    height: 56,
-    borderRadius: theme.rounded.full,
-    backgroundColor: theme.colors.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  avatarLetter: {
-    ...theme.typography.headlineLg,
-    color: theme.colors.onPrimary,
-    fontSize: 22,
-    fontWeight: '700',
   },
   profileInfo: {
     flex: 1,
@@ -364,6 +479,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingVertical: theme.spacing.stackLg,
+    gap: 12,
   },
   syncLeft: {
     flexDirection: 'row',
@@ -389,12 +505,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingVertical: theme.spacing.stackMd,
-    minHeight: 56, // Fat-Finger friendly
+    minHeight: 56,
+    gap: 12,
   },
   rowLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.stackMd,
+    flex: 1,
+  },
+  textContainer: {
     flex: 1,
   },
   rowRight: {
@@ -424,7 +544,7 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surfaceContainer,
   },
   logoutBtn: {
-    height: 56, // Fat-Finger
+    height: 56,
     borderRadius: theme.rounded.md,
     borderWidth: 1,
     borderColor: theme.colors.errorContainer,
@@ -442,11 +562,13 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 0.5,
   },
+  btnPressed: {
+    opacity: 0.8,
+  },
   centered: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8
-
-  }
+    paddingHorizontal: 16,
+  },
 });

@@ -9,7 +9,7 @@ import {
   Plus,
   Search,
   Users,
-  X
+  X,
 } from 'lucide-react-native';
 import { useCallback, useState } from 'react';
 import {
@@ -22,6 +22,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const customerRepo = new CustomerRepository(db);
 
@@ -36,6 +37,7 @@ type Customer = {
 type TabFilter = 'cliente' | 'fornecedor';
 
 export default function ClientesFornecedores() {
+  const insets = useSafeAreaInsets();
   const [items, setItems] = useState<Customer[]>([]);
   const [search, setSearch] = useState('');
   const [isSearching, setIsSearching] = useState(false);
@@ -48,7 +50,8 @@ export default function ClientesFornecedores() {
   );
 
   const filtered = items.filter((i) => {
-    const matchesSearch = i.name.toLowerCase().includes(search.toLowerCase()) ||
+    const matchesSearch =
+      i.name.toLowerCase().includes(search.toLowerCase()) ||
       (i.phone && i.phone.includes(search));
     const matchesType = i.type === activeTab;
     return matchesSearch && matchesType;
@@ -63,10 +66,20 @@ export default function ClientesFornecedores() {
     Linking.openURL(`https://wa.me/${cleaned}`);
   };
 
+  const handleCloseSearch = () => {
+    setSearch('');
+    setIsSearching(false);
+  };
+
   return (
     <View style={styles.container}>
-      {/* 1. Header do Ecrã */}
-      <View style={styles.header}>
+      {/* 1. Header do Ecrã ajustado com Safe Area */}
+      <View
+        style={[
+          styles.header,
+          { paddingTop: Math.max(insets.top, 16), height: 60 + Math.max(insets.top, 16) },
+        ]}
+      >
         <Pressable style={styles.avatarUserBtn} onPress={() => router.back()} hitSlop={12}>
           <ArrowLeft size={22} color={theme.colors.onBackground} />
         </Pressable>
@@ -81,13 +94,15 @@ export default function ClientesFornecedores() {
               onChangeText={setSearch}
               autoFocus
             />
-            <Pressable onPress={() => { setSearch(''); setIsSearching(false); }}>
+            <Pressable onPress={handleCloseSearch} hitSlop={8}>
               <X size={18} color={theme.colors.onSurfaceVariant} />
             </Pressable>
           </View>
         ) : (
           <>
-            <Text style={styles.headerTitle}>Contactos</Text>
+            <Text style={styles.headerTitle} numberOfLines={1}>
+              Contactos
+            </Text>
             <Pressable
               style={styles.iconBtn}
               onPress={() => setIsSearching(true)}
@@ -125,7 +140,10 @@ export default function ClientesFornecedores() {
         keyboardShouldPersistTaps="handled"
         data={filtered}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={[
+          styles.listContent,
+          { paddingBottom: Math.max(insets.bottom, 16) + 90 },
+        ]}
         showsVerticalScrollIndicator={false}
         ListEmptyComponent={
           <View style={styles.empty}>
@@ -158,7 +176,11 @@ export default function ClientesFornecedores() {
                 <Text style={styles.contactName} numberOfLines={1}>
                   {item.name}
                 </Text>
-                {item.phone && <Text style={styles.contactPhone}>{item.phone}</Text>}
+                {item.phone && (
+                  <Text style={styles.contactPhone} numberOfLines={1}>
+                    {item.phone}
+                  </Text>
+                )}
               </View>
             </View>
 
@@ -185,9 +207,12 @@ export default function ClientesFornecedores() {
         )}
       />
 
-      {/* 4. FAB - Novo Contacto */}
+      {/* 4. FAB - Novo Contacto posicionado considerando o Safe Area */}
       <Pressable
-        style={styles.fab}
+        style={[
+          styles.fab,
+          { bottom: Math.max(insets.bottom, theme.spacing.marginMobile) + 8 },
+        ]}
         onPress={() => router.push(`/(tabs)/mais/clientes/novo?type=${activeTab}`)}
       >
         <Plus size={28} color="#fff" />
@@ -206,9 +231,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: theme.spacing.marginMobile,
-    paddingTop: theme.spacing.stackLg,
     paddingBottom: theme.spacing.stackMd,
-    height: 64,
   },
   avatarUserBtn: {
     width: 38,
@@ -242,6 +265,7 @@ const styles = StyleSheet.create({
     ...theme.typography.bodyLg,
     color: theme.colors.onBackground,
     fontSize: 14,
+    paddingVertical: 0,
   },
   tabContainer: {
     flexDirection: 'row',
@@ -270,7 +294,6 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingHorizontal: theme.spacing.marginMobile,
-    paddingBottom: 100,
   },
   contactCard: {
     flexDirection: 'row',
@@ -282,6 +305,7 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.stackSm,
     borderWidth: 1,
     borderColor: theme.colors.outlineVariant,
+    gap: theme.spacing.stackSm,
   },
   cardLeft: {
     flexDirection: 'row',
@@ -357,7 +381,6 @@ const styles = StyleSheet.create({
   },
   fab: {
     position: 'absolute',
-    bottom: theme.spacing.marginMobile,
     right: theme.spacing.marginMobile,
     width: 60,
     height: 60,

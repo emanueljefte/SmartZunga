@@ -1,14 +1,11 @@
 
+Conta Cloud
+RF35, RF36 e RF37
 
-Home
--Ultimas Movimentações, porque também não é apenas do dia!!!
 
 Fatura
--Não foi possivel guardar fatura. Não encontrado procura outro ficheiro
+-Quando o Modal de stock baixo aparecer, que tenha o returnTo
+-Quando a quantidade ultrapassa não alerta mais o stock insuficiente e nem verifica se a quantidade introduzida é superior
 
-PIN
--Remover PIN
-
-Notificações
--Nunca vi uma notificação 
+ATT: Fotografar produto
 

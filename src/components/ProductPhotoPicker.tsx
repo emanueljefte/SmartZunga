@@ -107,7 +107,7 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: theme.colors.background,
   },
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
+  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end', paddingBottom: theme.spacing.touchTargetMin },
   sheet: { backgroundColor: theme.colors.surfaceContainerLowest, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20 },
   option: { flexDirection: 'row', gap: 12, alignItems: 'center', paddingVertical: 14 },
   optionText: { color: theme.colors.onSurface, fontSize: 15 },

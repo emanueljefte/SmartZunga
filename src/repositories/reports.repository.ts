@@ -1,23 +1,94 @@
 import { db } from '@/src/db/client';
 import { expenses, invoiceItems, invoices } from '@/src/db/schema/index';
-import { and, eq, gte, lt, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 
-export type Period = 'hoje' | 'semana' | 'mes';
+export type PeriodType = 'hoje' | 'semana' | 'mes' | 'historico';
 
-function getPeriodStart(period: Period): Date {
-  const d = new Date();
-  if (period === 'hoje') {
-    d.setHours(0, 0, 0, 0);
-  } else if (period === 'semana') {
-    d.setDate(d.getDate() - 7);
-  } else {
-    d.setMonth(d.getMonth() - 1);
+export type ReportFilterOptions = {
+  period: PeriodType;
+  date?: Date;
+  selectedDate?: Date;
+  startDate?: Date;
+  endDate?: Date;
+};
+
+export type ReportFilter = {
+  type: PeriodType;
+  selectedDate?: Date;
+};
+
+// Normalizador interno para suportar objeto de opções ({ period, date }) ou parâmetros posicionais (period, refDate)
+function normalizeParams(
+  param1: PeriodType | ReportFilterOptions,
+  param2?: Date
+): { period: PeriodType; refDate: Date } {
+  if (typeof param1 === 'object' && param1 !== null) {
+    const period = param1.period;
+    const refDate = param1.date ?? param1.selectedDate ?? new Date();
+    return { period, refDate };
   }
-  return d;
+
+  return {
+    period: param1,
+    refDate: param2 ?? new Date(),
+  };
 }
 
-export async function getSalesSummary(period: Period) {
-  const start = getPeriodStart(period);
+// Formata uma data JS para a string 'YYYY-MM-DD' em fuso horário local
+function formatDateToLocalISO(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function getPeriodRange(period: PeriodType, refDate: Date = new Date()) {
+  let startDate = new Date(refDate);
+  let endDate = new Date(refDate);
+
+  if (period === 'hoje') {
+    startDate.setHours(0, 0, 0, 0);
+    endDate.setHours(23, 59, 59, 999);
+  } else if (period === 'semana') {
+    const day = startDate.getDay();
+    const diff = startDate.getDate() - day + (day === 0 ? -6 : 1);
+    startDate = new Date(startDate.setDate(diff));
+    startDate.setHours(0, 0, 0, 0);
+
+    endDate = new Date(startDate);
+    endDate.setDate(endDate.getDate() + 6);
+    endDate.setHours(23, 59, 59, 999);
+  } else if (period === 'mes' || period === 'historico') {
+    startDate = new Date(refDate.getFullYear(), refDate.getMonth(), 1, 0, 0, 0, 0);
+    endDate = new Date(refDate.getFullYear(), refDate.getMonth() + 1, 0, 23, 59, 59, 999);
+  }
+
+  return { startDate, endDate };
+}
+
+// Helper SQL unificado: trata Unix Timestamps em Segundos/Milissegundos e ajusta Fuso Horário Local
+function buildDateCondition(column: any, startDate: Date, endDate: Date) {
+  const startStr = formatDateToLocalISO(startDate);
+  const endStr = formatDateToLocalISO(endDate);
+
+  return sql`date(
+    CASE 
+      WHEN ${column} > 2000000000 THEN ${column} / 1000 
+      ELSE ${column} 
+    END, 'unixepoch', 'localtime'
+  ) BETWEEN date(${startStr}) AND date(${endStr})`;
+}
+
+export function getDateRange(filter: ReportFilter) {
+  return getPeriodRange(filter.type, filter.selectedDate);
+}
+
+export async function getSalesSummary(
+  optionsOrPeriod: PeriodType | ReportFilterOptions,
+  refDateParam?: Date
+) {
+  const { period, refDate } = normalizeParams(optionsOrPeriod, refDateParam);
+  const { startDate, endDate } = getPeriodRange(period, refDate);
 
   const [result] = await db
     .select({
@@ -26,7 +97,7 @@ export async function getSalesSummary(period: Period) {
       avgTicket: sql<number>`COALESCE(AVG(${invoices.total}), 0)`,
     })
     .from(invoices)
-    .where(gte(invoices.createdAt, start));
+    .where(buildDateCondition(invoices.createdAt, startDate, endDate));
 
   return {
     totalSold: result?.total ?? 0,
@@ -35,81 +106,135 @@ export async function getSalesSummary(period: Period) {
   };
 }
 
-// Top produtos vendidos no período — soma quantidade e valor por productId,
-// junta com invoices só para filtrar pela data (invoiceItems não tem createdAt próprio).
-export async function getTopProducts(period: Period, limit = 5) {
-  const start = getPeriodStart(period);
+export async function getTopProducts(
+  optionsOrPeriod: PeriodType | ReportFilterOptions,
+  refDateParam?: Date,
+  limit = 5
+) {
+  const { period, refDate } = normalizeParams(optionsOrPeriod, refDateParam);
+  const { startDate, endDate } = getPeriodRange(period, refDate);
 
   return db
     .select({
       productId: invoiceItems.productId,
       name: invoiceItems.productName,
-      totalQuantity: sql<number>`SUM(${invoiceItems.quantity})`,
-      totalRevenue: sql<number>`SUM(${invoiceItems.subtotal})`,
+      totalQuantity: sql<number>`COALESCE(SUM(${invoiceItems.quantity}), 0)`,
+      totalRevenue: sql<number>`COALESCE(SUM(${invoiceItems.subtotal}), 0)`,
     })
     .from(invoiceItems)
     .innerJoin(invoices, eq(invoices.id, invoiceItems.invoiceId))
-    .where(gte(invoices.createdAt, start))
-    .groupBy(invoiceItems.productId)
+    .where(buildDateCondition(invoices.createdAt, startDate, endDate))
+    .groupBy(invoiceItems.productId, invoiceItems.productName)
     .orderBy(sql`SUM(${invoiceItems.subtotal}) DESC`)
     .limit(limit);
 }
 
-// Vendas por dia, para o gráfico de barras — últimos 7 dias fixos,
-// independente do "period" selecionado (o gráfico é sempre semanal).
-export async function getSalesByDay() {
-  const sevenDaysAgo = getPeriodStart('semana');
+export async function getSalesByDay(refDate?: Date) {
+  const { startDate, endDate } = getPeriodRange('semana', refDate);
 
   const rows = await db
     .select({
-      day: sql<string>`date(${invoices.createdAt}, 'unixepoch')`,
-      total: sql<number>`SUM(${invoices.total})`,
+      day: sql<string>`date(CASE WHEN ${invoices.createdAt} > 2000000000 THEN ${invoices.createdAt} / 1000 ELSE ${invoices.createdAt} END, 'unixepoch', 'localtime')`,
+      total: sql<number>`COALESCE(SUM(${invoices.total}), 0)`,
     })
     .from(invoices)
-    .where(gte(invoices.createdAt, sevenDaysAgo))
-    .groupBy(sql`date(${invoices.createdAt}, 'unixepoch')`);
+    .where(buildDateCondition(invoices.createdAt, startDate, endDate))
+    .groupBy(sql`date(CASE WHEN ${invoices.createdAt} > 2000000000 THEN ${invoices.createdAt} / 1000 ELSE ${invoices.createdAt} END, 'unixepoch', 'localtime')`);
 
   return rows;
 }
 
-export async function getExpensesSummary(period: Period) {
-  const start = getPeriodStart(period);
+export async function getExpensesSummary(
+  optionsOrPeriod: PeriodType | ReportFilterOptions,
+  refDateParam?: Date
+) {
+  const { period, refDate } = normalizeParams(optionsOrPeriod, refDateParam);
+  const { startDate, endDate } = getPeriodRange(period, refDate);
 
   const [result] = await db
     .select({
-      totalGastos: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.type} = 'gasto' THEN ${expenses.amount} ELSE 0 END), 0)`,
+      totalOperational: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.type} = 'gasto' AND ${expenses.category} != 'stock' THEN ${expenses.amount} ELSE 0 END), 0)`,
+      totalInventoryPurchases: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.type} = 'gasto' AND ${expenses.category} = 'stock' THEN ${expenses.amount} ELSE 0 END), 0)`,
       totalExtra: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.type} = 'extra' THEN ${expenses.amount} ELSE 0 END), 0)`,
       totalRetiradas: sql<number>`COALESCE(SUM(CASE WHEN ${expenses.type} = 'retirada_pessoal' THEN ${expenses.amount} ELSE 0 END), 0)`,
     })
     .from(expenses)
-    .where(gte(expenses.createdAt, start));
+    .where(buildDateCondition(expenses.createdAt, startDate, endDate));
 
   return {
-    totalGastos: result?.totalGastos ?? 0,
+    totalOperational: result?.totalOperational ?? 0,
+    totalInventoryPurchases: result?.totalInventoryPurchases ?? 0,
     totalExtra: result?.totalExtra ?? 0,
     totalRetiradas: result?.totalRetiradas ?? 0,
   };
 }
 
-export async function getCashReceived(period: Period) {
-  const start = getPeriodStart(period);
+export async function getSalesProfit(
+  optionsOrPeriod: PeriodType | ReportFilterOptions,
+  refDateParam?: Date
+) {
+  const { period, refDate } = normalizeParams(optionsOrPeriod, refDateParam);
+  const [cashReceived, costOfGoods] = await Promise.all([
+    getCashReceived(period, refDate),
+    getCostOfGoodsReceived(period, refDate),
+  ]);
+  return { cashReceived, costOfGoods, salesProfit: cashReceived - costOfGoods };
+}
+
+export async function getNetProfit(
+  optionsOrPeriod: PeriodType | ReportFilterOptions,
+  refDateParam?: Date
+) {
+  const { period, refDate } = normalizeParams(optionsOrPeriod, refDateParam);
+  const [sales, exp] = await Promise.all([
+    getSalesProfit(period, refDate),
+    getExpensesSummary(period, refDate),
+  ]);
+  return {
+    ...sales,
+    totalOperational: exp.totalOperational,
+    netProfit: sales.salesProfit - exp.totalOperational,
+  };
+}
+
+export async function getCashReceived(
+  optionsOrPeriod: PeriodType | ReportFilterOptions,
+  refDateParam?: Date
+) {
+  const { period, refDate } = normalizeParams(optionsOrPeriod, refDateParam);
+  const { startDate, endDate } = getPeriodRange(period, refDate);
 
   const [result] = await db
     .select({
       total: sql<number>`COALESCE(SUM(${invoices.paidAmount}), 0)`,
     })
     .from(invoices)
-    .where(gte(invoices.createdAt, start));
+    .where(
+      and(
+        buildDateCondition(invoices.createdAt, startDate, endDate),
+        eq(invoices.status, 'emitida')
+      )
+    );
 
   return result?.total ?? 0;
 }
 
-export async function getCostOfGoodsReceived(period: Period) {
-  const start = getPeriodStart(period);
+export async function getCostOfGoodsReceived(
+  optionsOrPeriod: PeriodType | ReportFilterOptions,
+  refDateParam?: Date
+) {
+  const { period, refDate } = normalizeParams(optionsOrPeriod, refDateParam);
+  const { startDate, endDate } = getPeriodRange(period, refDate);
+
   const rows = await db
     .select({ total: invoices.total, totalCost: invoices.totalCost, paidAmount: invoices.paidAmount })
     .from(invoices)
-    .where(gte(invoices.createdAt, start));
+    .where(
+      and(
+        buildDateCondition(invoices.createdAt, startDate, endDate),
+        eq(invoices.status, 'emitida')
+      )
+    );
 
   return rows.reduce((sum, inv) => {
     if (inv.total <= 0) return sum;
@@ -118,71 +243,93 @@ export async function getCostOfGoodsReceived(period: Period) {
   }, 0);
 }
 
-export async function getNetProfit(period: Period) {
-  const [cashReceived, costOfGoods, exp] = await Promise.all([
-    getCashReceived(period),
-    getCostOfGoodsReceived(period),
-    getExpensesSummary(period),
+export async function getWorkingCapital(
+  optionsOrPeriod: PeriodType | ReportFilterOptions,
+  refDateParam?: Date
+) {
+  const { period, refDate } = normalizeParams(optionsOrPeriod, refDateParam);
+  const [net, exp] = await Promise.all([
+    getNetProfit(period, refDate),
+    getExpensesSummary(period, refDate),
   ]);
+  const workingCapital =
+    net.cashReceived +
+    exp.totalExtra -
+    net.totalOperational -
+    exp.totalInventoryPurchases -
+    exp.totalRetiradas;
 
   return {
-    cashReceived,
-    costOfGoods,
-    totalGastos: exp.totalGastos,
+    ...net,
     totalExtra: exp.totalExtra,
-    netProfit: cashReceived - costOfGoods - exp.totalGastos + exp.totalExtra,
-  };
-}
-
-// NOVO — capital de giro: quanto dinheiro ainda está "dentro do negócio",
-// disponível para repor stock, versus o que já saiu para uso pessoal.
-export async function getWorkingCapital(period: Period) {
-  const profit = await getNetProfit(period);
-  const exp = await getExpensesSummary(period);
-
-  return {
-    ...profit,
+    totalInventoryPurchases: exp.totalInventoryPurchases,
     totalRetiradas: exp.totalRetiradas,
-    workingCapital: profit.netProfit - exp.totalRetiradas,
+    workingCapital,
   };
 }
 
-export async function getExpensesByCategory(period: Period) {
-  const start = getPeriodStart(period);
+export async function getExpensesByCategory(
+  optionsOrPeriod: PeriodType | ReportFilterOptions,
+  refDateParam?: Date
+) {
+  const { period, refDate } = normalizeParams(optionsOrPeriod, refDateParam);
+  const { startDate, endDate } = getPeriodRange(period, refDate);
 
   return db
     .select({
       category: expenses.category,
-      total: sql<number>`SUM(${expenses.amount})`,
+      total: sql<number>`COALESCE(SUM(${expenses.amount}), 0)`,
     })
     .from(expenses)
-    .where(and(eq(expenses.type, 'gasto'), gte(expenses.createdAt, start)))
+    .where(
+      and(
+        eq(expenses.type, 'gasto'),
+        buildDateCondition(expenses.createdAt, startDate, endDate)
+      )
+    )
     .groupBy(expenses.category)
     .orderBy(sql`SUM(${expenses.amount}) DESC`);
 }
 
-function getPreviousPeriodRange(period: Period): { start: Date; end: Date } {
-  const now = new Date();
-  const end = getPeriodStart(period); // início do período atual = fim do período anterior
+function getPreviousPeriodRange(period: PeriodType, refDate: Date = new Date()): { start: Date; end: Date } {
+  const { startDate: currentStart } = getPeriodRange(period, refDate);
+  const end = new Date(currentStart);
+  end.setMilliseconds(-1);
 
   const start = new Date(end);
-  if (period === 'hoje') start.setDate(start.getDate() - 1);
-  else if (period === 'semana') start.setDate(start.getDate() - 7);
-  else start.setMonth(start.getMonth() - 1);
+  if (period === 'hoje') {
+    start.setDate(start.getDate() - 1);
+  } else if (period === 'semana') {
+    start.setDate(start.getDate() - 7);
+  } else {
+    start.setMonth(start.getMonth() - 1);
+  }
 
   return { start, end };
 }
 
-export async function getGrowthPercentage(period: Period): Promise<number> {
-  const current = await getCashReceived(period);
-  const { start, end } = getPreviousPeriodRange(period);
+export async function getGrowthPercentage(
+  optionsOrPeriod: PeriodType | ReportFilterOptions,
+  refDateParam?: Date
+): Promise<number | null> {
+  const { period, refDate } = normalizeParams(optionsOrPeriod, refDateParam);
+  const current = await getCashReceived(period, refDate);
+  const { start, end } = getPreviousPeriodRange(period, refDate);
 
   const [result] = await db
     .select({ total: sql<number>`COALESCE(SUM(${invoices.paidAmount}), 0)` })
     .from(invoices)
-    .where(and(gte(invoices.createdAt, start), lt(invoices.createdAt, end)));
+    .where(
+      and(
+        buildDateCondition(invoices.createdAt, start, end),
+        eq(invoices.status, 'emitida')
+      )
+    );
 
   const previous = result?.total ?? 0;
-  if (previous === 0) return current > 0 ? 100 : 0; // evita divisão por zero
-  return Math.round(((current - previous) / previous) * 100);
+
+  if (previous < 100) return current > 0 ? null : 0;
+
+  const raw = ((current - previous) / previous) * 100;
+  return raw === 0 ? 0 : Math.round(raw);
 }

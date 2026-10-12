@@ -19,6 +19,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const kixikilaRepo = new KixikilaRepository(db);
 
@@ -33,6 +34,7 @@ type Group = {
 };
 
 export default function KixikilaList() {
+  const insets = useSafeAreaInsets();
   const [groups, setGroups] = useState<Group[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -56,9 +58,13 @@ export default function KixikilaList() {
 
   return (
     <View style={styles.container}>
-      {/* 1. Header do Ecrã */}
-      <View style={styles.header}>
-        <Pressable style={styles.backBtn} onPress={() => router.back()} hitSlop={12}>
+      {/* 1. Header do Ecrã com Safe Area Inset Superior */}
+      <View style={[styles.header, { paddingTop: Math.max(insets.top, 16) }]}>
+        <Pressable
+          style={({ pressed }) => [styles.backBtn, pressed && styles.btnPressed]}
+          onPress={() => router.back()}
+          hitSlop={12}
+        >
           <ArrowLeft size={22} color={theme.colors.onBackground} />
         </Pressable>
         <Text style={styles.headerTitle}>Kixikila</Text>
@@ -70,8 +76,8 @@ export default function KixikilaList() {
           <ActivityIndicator size="large" color={theme.colors.primary} />
         </View>
       ) : groups.length === 0 ? (
-        /* 2. State Vazio (Empty State) de Alto Impacto Visual */
-        <View style={styles.emptyContainer}>
+        /* 2. State Vazio (Empty State) ajustado à Safe Area Inferior */
+        <View style={[styles.emptyContainer, { paddingBottom: Math.max(insets.bottom, 20) + 20 }]}>
           <View style={styles.emptyCard}>
             <View style={styles.emptyIconCircle}>
               <PiggyBank color={theme.colors.primary} size={42} />
@@ -82,7 +88,7 @@ export default function KixikilaList() {
             </Text>
 
             <Pressable
-              style={styles.emptyCta}
+              style={({ pressed }) => [styles.emptyCta, pressed && styles.btnPressedOpacity]}
               onPress={() => router.push('/(tabs)/mais/kixikila/novo')}
             >
               <Plus color="#fff" size={20} />
@@ -96,7 +102,10 @@ export default function KixikilaList() {
           keyboardShouldPersistTaps="handled"
           data={groups}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: Math.max(insets.bottom, 20) + 100 },
+          ]}
           showsVerticalScrollIndicator={false}
           ListHeaderComponent={
             <View style={styles.summaryBanner}>
@@ -113,7 +122,7 @@ export default function KixikilaList() {
           }
           renderItem={({ item }) => (
             <Pressable
-              style={styles.groupCard}
+              style={({ pressed }) => [styles.groupCard, pressed && styles.cardPressed]}
               onPress={() => router.push(`/(tabs)/mais/kixikila/${item.id}`)}
             >
               <View style={styles.cardHeader}>
@@ -159,10 +168,14 @@ export default function KixikilaList() {
         />
       )}
 
-      {/* 4. Floating Action Button (FAB) quando a lista não está vazia */}
+      {/* 4. Floating Action Button (FAB) com cálculo dinâmico da Safe Area Inferior */}
       {groups.length > 0 && (
         <Pressable
-          style={styles.fab}
+          style={({ pressed }) => [
+            styles.fab,
+            { bottom: Math.max(insets.bottom, 16) + theme.spacing.marginMobile },
+            pressed && styles.btnPressedOpacity,
+          ]}
           onPress={() => router.push('/(tabs)/mais/kixikila/novo')}
         >
           <Plus color="#fff" size={26} />
@@ -187,7 +200,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: theme.spacing.marginMobile,
-    paddingTop: theme.spacing.stackLg,
     paddingBottom: theme.spacing.stackMd,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.surfaceContainer,
@@ -200,6 +212,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  btnPressed: {
+    backgroundColor: theme.colors.surfaceContainerHigh,
+  },
+  btnPressedOpacity: {
+    opacity: 0.85,
+  },
   headerTitle: {
     ...theme.typography.headlineLg,
     color: theme.colors.onBackground,
@@ -210,7 +228,6 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     paddingHorizontal: theme.spacing.marginMobile,
-    paddingBottom: 40,
   },
   emptyCard: {
     backgroundColor: theme.colors.surfaceContainerLowest,
@@ -264,7 +281,6 @@ const styles = StyleSheet.create({
   listContent: {
     paddingHorizontal: theme.spacing.marginMobile,
     paddingTop: theme.spacing.stackLg,
-    paddingBottom: 100,
   },
   summaryBanner: {
     flexDirection: 'row',
@@ -306,6 +322,9 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.stackMd,
     borderWidth: 1,
     borderColor: theme.colors.outlineVariant,
+  },
+  cardPressed: {
+    backgroundColor: theme.colors.surfaceContainerLow,
   },
   cardHeader: {
     flexDirection: 'row',
@@ -384,7 +403,6 @@ const styles = StyleSheet.create({
   },
   fab: {
     position: 'absolute',
-    bottom: theme.spacing.marginMobile,
     right: theme.spacing.marginMobile,
     width: 60,
     height: 60,

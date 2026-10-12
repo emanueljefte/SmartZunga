@@ -1,4 +1,3 @@
-import { sql } from "drizzle-orm";
 import { integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { customers } from "./customers";
 import { products } from "./products";
@@ -13,7 +12,7 @@ export const invoices = sqliteTable('invoices', {
     total: real('total').notNull(),
     totalCost: real('total_cost').notNull().default(0), 
 
-    createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
+    createdAt: integer('created_at', { mode: 'timestamp' }).notNull().$defaultFn(() => new Date()),
     syncedAt: integer('synced_at', { mode: 'timestamp' }),
 })
 

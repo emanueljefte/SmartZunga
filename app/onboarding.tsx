@@ -1,7 +1,3 @@
-import { DismissKeyboardView } from '@/src/components/DismissKeyboardView';
-import { theme } from '@/src/constants/theme';
-import { completeOnboarding, saveBusinessInfo, setAccountCreatedAt } from '@/src/repositories/settings.repository';
-import { router } from 'expo-router';
 import { ArrowRight } from 'lucide-react-native';
 import { useState } from 'react';
 import {
@@ -16,26 +12,64 @@ import {
   View,
 } from 'react-native';
 
-const Icon = require('@/assets/images/icon.png')
+import { DismissKeyboardView } from '@/src/components/DismissKeyboardView';
+import theme from '@/src/constants/theme';
+import {
+  completeOnboarding,
+  saveBusinessInfo,
+  setAccountCreatedAt,
+} from '@/src/repositories/settings.repository';
+import { router } from 'expo-router';
+
+const Icon = require('@/assets/images/icon.png');
 
 export default function Onboarding() {
   const [businessName, setBusinessName] = useState('');
   const [ownerName, setOwnerName] = useState('');
   const [saving, setSaving] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
 
-  const canContinue = businessName.trim().length > 0;
+  // Regex estrita permitindo apenas letras (incluindo acentuação em português) e espaços/apóstrofos
+  const nameRegex = /^[A-Za-zÀ-ÖØ-öø-ÿ'\s]*$/;
+
+  const handleNameChange = (text: string) => {
+    // Remove imediatamente números e símbolos não permitidos enquanto escreve
+    const filteredText = text.replace(/[^A-Za-zÀ-ÖØ-öø-ÿ'\s]/g, '');
+    
+    setOwnerName(filteredText);
+
+    const trimmed = filteredText.trim();
+
+    if (trimmed.length === 0) {
+      setErrorMessage('');
+    } else if (trimmed.length < 2) {
+      setErrorMessage('O nome deve ter pelo menos 2 caracteres.');
+    } else {
+      setErrorMessage('');
+    }
+  };
+
+  const canContinue = businessName.trim().length > 0 && !errorMessage;
 
   async function handleContinue() {
     if (!canContinue || saving) return;
 
     setSaving(true);
     try {
-      await saveBusinessInfo(businessName.trim(), ownerName.trim() || undefined);
+      const cleanName = ownerName.trim().replace(/\s+/g, ' ');
+
+      if (cleanName && cleanName.length < 2) {
+        setErrorMessage('Por favor, insere um nome válido.');
+        setSaving(false);
+        return;
+      }
+
+      await saveBusinessInfo(businessName.trim(), cleanName || undefined);
       await setAccountCreatedAt(new Date());
       await completeOnboarding();
       router.replace('/(tabs)');
     } catch (err) {
-      console.log(err);
+      console.log('Erro ao guardar onboarding:', err);
       setSaving(false);
     }
   }
@@ -44,7 +78,8 @@ export default function Onboarding() {
     <DismissKeyboardView>
       <KeyboardAvoidingView
         style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
       >
         <ScrollView
           contentContainerStyle={styles.scrollContent}
@@ -52,12 +87,12 @@ export default function Onboarding() {
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.content}>
-            {/* Ícone de aceno superior */}
+            {/* Ícone do Negócio */}
             <View style={styles.badgeIcon}>
-              <Image source={Icon} style={{ objectFit: 'contain', width: 75 }} />
+              <Image source={Icon} style={styles.iconImage} resizeMode="contain" />
             </View>
 
-            {/* Cabeçalho com vocabulário direto */}
+            {/* Cabeçalho */}
             <Text style={styles.title}>Bem-vinda ao SmartZunga</Text>
             <Text style={styles.subtitle}>Vamos organizar o teu negócio rápido.</Text>
 
@@ -74,44 +109,51 @@ export default function Onboarding() {
               />
             </View>
 
-            {/* Campo 2: Seu Nome */}
+            {/* Campo 2: O Teu Nome */}
             <View style={styles.inputGroup}>
               <Text style={styles.label}>O Teu Nome (Não é obrigatório)</Text>
               <TextInput
-                style={styles.input}
+                style={[styles.input, !!errorMessage && styles.inputError]}
                 placeholder="Como gostas de ser chamada?"
                 placeholderTextColor={theme.colors.outline}
                 value={ownerName}
-                onChangeText={setOwnerName}
+                onChangeText={handleNameChange}
+                maxLength={50}
+                autoCapitalize="words"
               />
+              {errorMessage ? (
+                <Text style={styles.errorText}>{errorMessage}</Text>
+              ) : null}
             </View>
           </View>
 
-          {/* Botão de Ação Inferior (Fat-Finger Friendly - 56px de altura) */}
-          <Pressable
-            style={({ pressed }) => [
-              styles.button,
-              !canContinue && styles.buttonDisabled,
-              pressed && canContinue && styles.buttonPressed,
-            ]}
-            onPress={handleContinue}
-            disabled={!canContinue || saving}
-          >
-            <Text
-              style={[
-                styles.buttonText,
-                !canContinue && styles.buttonTextDisabled,
+          {/* Botão de Ação Inferior (Fat-Finger Friendly - 56px) */}
+          <View style={styles.footer}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.button,
+                (!canContinue || saving) && styles.buttonDisabled,
+                pressed && canContinue && !saving && styles.buttonPressed,
               ]}
+              onPress={handleContinue}
+              disabled={!canContinue || saving}
             >
-              {saving ? 'A guardar...' : 'Começar Agora'}
-            </Text>
-            {!saving && (
-              <ArrowRight
-                size={20}
-                color={canContinue ? theme.colors.onPrimary : theme.colors.outline}
-              />
-            )}
-          </Pressable>
+              <Text
+                style={[
+                  styles.buttonText,
+                  (!canContinue || saving) && styles.buttonTextDisabled,
+                ]}
+              >
+                {saving ? 'A guardar...' : 'Começar Agora'}
+              </Text>
+              {!saving && (
+                <ArrowRight
+                  size={20}
+                  color={canContinue ? theme.colors.onPrimary : theme.colors.outline}
+                />
+              )}
+            </Pressable>
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
     </DismissKeyboardView>
@@ -134,13 +176,18 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   badgeIcon: {
-    width: 48,
-    height: 48,
+    width: 56,
+    height: 56,
     borderRadius: theme.rounded.full,
     backgroundColor: theme.colors.primary,
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: theme.spacing.stackMd,
+    padding: theme.spacing.stackSm,
+  },
+  iconImage: {
+    width: '100%',
+    height: '100%',
   },
   title: {
     ...theme.typography.headlineLg,
@@ -171,6 +218,19 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.outlineVariant,
     minHeight: theme.spacing.touchTargetMin,
   },
+  inputError: {
+    borderColor: theme.colors.error,
+  },
+  errorText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.error,
+    fontSize: 12,
+    marginTop: 6,
+  },
+  footer: {
+    marginTop: theme.spacing.stackLg,
+    paddingBottom: Platform.OS === 'ios' ? 10 : 0,
+  },
   button: {
     height: 56,
     backgroundColor: theme.colors.primary,
@@ -179,7 +239,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     gap: theme.spacing.stackSm,
-    marginBottom: theme.spacing.touchTargetMin,
   },
   buttonDisabled: {
     backgroundColor: theme.colors.surfaceContainerHigh,

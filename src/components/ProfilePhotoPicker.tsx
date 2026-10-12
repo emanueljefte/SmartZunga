@@ -19,7 +19,7 @@ async function saveProfilePhoto(tempUri: string): Promise<string> {
 
   const sourceFile = new File(tempUri);
   sourceFile.copy(destFile);
-  return destFile.uri;
+  return `${destFile.uri}?t=${Date.now()}`;
 }
 
 type Props = { photoUri: string | null; onChange: (uri: string) => void; size?: number };
@@ -92,4 +92,4 @@ const styles = StyleSheet.create({
   optionText: { color: theme.colors.onSurface, fontSize: 15 },
   cancelOption: { paddingVertical: 14, alignItems: 'center', marginTop: 8 },
   cancelText: { color: theme.colors.onSurfaceVariant, fontSize: 14, fontWeight: '600' },
-})
+});

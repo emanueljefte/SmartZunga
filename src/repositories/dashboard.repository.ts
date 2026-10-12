@@ -1,4 +1,4 @@
-import { desc, eq, gte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import { getCategoryLabel } from '../constants/expense-categories';
 import { db } from '../db/client';
 import { expenses, invoiceItems, invoices, products, stockMovements } from '../db/schema';
@@ -28,7 +28,7 @@ export async function getTodaySummary() {
       count: sql<number>`COUNT(*)`,
     })
     .from(invoices)
-    .where(gte(invoices.createdAt, startOfToday()));
+    .where(and(gte(invoices.createdAt, startOfToday()), eq(invoices.status, 'emitida')));
 
   return {
     totalSold: result?.total ?? 0,
@@ -83,7 +83,7 @@ export async function getLastInvoiceItems() {
 export async function getRecentTransactions(limit = 5): Promise<RecentTransaction[]> {
   const [recentInvoices, recentExpenses] = await Promise.all([
     db.select({ id: invoices.id, total: invoices.total, paidAmount: invoices.paidAmount, createdAt: invoices.createdAt, paymentStatus: invoices.paymentStatus })
-      .from(invoices).orderBy(desc(invoices.createdAt)).limit(limit),
+      .from(invoices).where(eq(invoices.status, 'emitida')).orderBy(desc(invoices.createdAt)).limit(limit),
     db.select({ id: expenses.id, type: expenses.type, category: expenses.category, amount: expenses.amount, createdAt: expenses.createdAt, description: expenses.description })
       .from(expenses).orderBy(desc(expenses.createdAt)).limit(limit),
   ]);

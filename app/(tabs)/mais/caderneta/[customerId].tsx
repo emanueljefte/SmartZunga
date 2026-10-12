@@ -1,5 +1,5 @@
 import { DismissKeyboardView } from '@/src/components/DismissKeyboardView';
-import { theme } from '@/src/constants/theme'; // Ajuste a importação conforme a estrutura do projeto
+import { theme } from '@/src/constants/theme';
 import { db } from '@/src/db/client';
 import { CustomerRepository } from '@/src/repositories/customer.repository';
 import { InvoiceRepository } from '@/src/repositories/invoice.repository';
@@ -13,16 +13,21 @@ import {
   Phone,
   Receipt,
 } from 'lucide-react-native';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  FlatList, KeyboardAvoidingView, Linking,
-  Modal, Platform, Pressable,
+  Alert,
+  FlatList,
+  KeyboardAvoidingView,
+  Linking,
+  Modal,
+  Platform,
+  Pressable,
   Share,
   StyleSheet,
   Text,
   TextInput,
-  View
+  View,
 } from 'react-native';
 
 const invoiceRepo = new InvoiceRepository(db);
@@ -44,48 +49,81 @@ type Customer = {
 };
 
 export default function CadernetaCliente() {
-  const { customerId } = useLocalSearchParams<{ customerId: string }>();
+  const { customerId, action } = useLocalSearchParams<{ customerId: string; action?: string }>();
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [debts, setDebts] = useState<Debt[]>([]);
   const [payingInvoice, setPayingInvoice] = useState<Debt | null>(null);
   const [amount, setAmount] = useState('');
   const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+
+  const load = useCallback(async (isMounted: boolean) => {
+    setLoading(true);
+    try {
+      const [c, d] = await Promise.all([
+        customerRepo.findById(customerId),
+        invoiceRepo.getDebtsForCustomer(customerId),
+      ]);
+      if (isMounted) {
+        setCustomer(c);
+        setDebts(d);
+      }
+    } catch (err) {
+      console.error('Erro ao carregar dados do cliente:', err);
+    } finally {
+      if (isMounted) setLoading(false);
+    }
+  }, [customerId]);
 
   useFocusEffect(
     useCallback(() => {
-      load();
-    }, [customerId])
+      let isMounted = true;
+      load(isMounted);
+
+      return () => {
+        isMounted = false;
+      };
+    }, [load])
   );
 
-  async function load() {
-    setLoading(true);
-    const [c, d] = await Promise.all([
-      customerRepo.findById(customerId),
-      invoiceRepo.getDebtsForCustomer(customerId),
-    ]);
-    setCustomer(c);
-    setDebts(d);
-    setLoading(false); // Simulação para renderização
-  }
+  // Se o utilizador veio com a flag action=pay, seleciona a primeira fatura pendente automaticamente
+  useEffect(() => {
+    if (action === 'pay' && debts.length > 0 && !payingInvoice) {
+      const firstPending = debts[0];
+      setPayingInvoice(firstPending);
+      setAmount((firstPending.total - firstPending.paidAmount).toString());
+    }
+  }, [action, debts]);
 
   async function confirmPayment() {
-    const value = Number(amount);
-    if (!payingInvoice || value <= 0) return;
+    const value = Number(amount.replace(',', '.'));
+    if (!payingInvoice || isNaN(value) || value <= 0 || submitting) return;
 
-    await invoiceRepo.registerPayment(payingInvoice.id, value);
-    setAmount('');
-    setPayingInvoice(null);
-    load();
+    const remaining = payingInvoice.total - payingInvoice.paidAmount;
+    if (value > remaining) {
+      Alert.alert('Valor Inválido', `O valor não pode ser superior à dívida pendente (${remaining.toLocaleString('pt-AO')} Kz).`);
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await invoiceRepo.registerPayment(payingInvoice.id, value);
+      setAmount('');
+      setPayingInvoice(null);
+      await load(true);
+    } catch {
+      Alert.alert('Erro', 'Não foi possível registar o pagamento.');
+    } finally {
+      setSubmitting(false);
+    }
   }
 
-  // Preenche o valor total no modal com um único toque
   function handleFillFullAmount() {
     if (!payingInvoice) return;
     const remaining = payingInvoice.total - payingInvoice.paidAmount;
     setAmount(remaining.toString());
   }
 
-  // Enviar lembrete amigável via WhatsApp/Texto
   async function handleSendReminder() {
     if (!customer) return;
     const totalOwed = debts.reduce((sum, d) => sum + (d.total - d.paidAmount), 0);
@@ -113,7 +151,11 @@ export default function CadernetaCliente() {
     <View style={styles.container}>
       {/* 1. Topo com Voltar e Ações do Cliente */}
       <View style={styles.header}>
-        <Pressable style={styles.backBtn} onPress={() => router.back()} hitSlop={12}>
+        <Pressable
+          style={({ pressed }) => [styles.backBtn, pressed && { opacity: 0.8 }]}
+          onPress={() => router.back()}
+          hitSlop={12}
+        >
           <ArrowLeft size={22} color={theme.colors.onBackground} />
         </Pressable>
         <Text style={styles.headerTitle} numberOfLines={1}>
@@ -141,7 +183,7 @@ export default function CadernetaCliente() {
               {totalOriginal > 0 && (
                 <View style={styles.progressContainer}>
                   <View style={styles.progressBarTrack}>
-                    <View style={[styles.progressBarFill, { width: `${progressPercent}%` }]} />
+                    <View style={[styles.progressBarFill, { width: `${Math.min(progressPercent, 100)}%` }]} />
                   </View>
                   <Text style={styles.progressText}>
                     {totalAlreadyPaid.toLocaleString('pt-AO')} Kz já pagos de{' '}
@@ -154,7 +196,7 @@ export default function CadernetaCliente() {
               <View style={styles.contactActions}>
                 {customer.phone && (
                   <Pressable
-                    style={styles.callBtn}
+                    style={({ pressed }) => [styles.callBtn, pressed && { opacity: 0.85 }]}
                     onPress={() => Linking.openURL(`tel:${customer.phone}`)}
                   >
                     <Phone color={theme.colors.onPrimary} size={16} />
@@ -162,7 +204,10 @@ export default function CadernetaCliente() {
                   </Pressable>
                 )}
 
-                <Pressable style={styles.reminderBtn} onPress={handleSendReminder}>
+                <Pressable
+                  style={({ pressed }) => [styles.reminderBtn, pressed && { opacity: 0.85 }]}
+                  onPress={handleSendReminder}
+                >
                   <MessageCircle color={theme.colors.primary} size={16} />
                   <Text style={styles.reminderBtnText}>Enviar Lembrete</Text>
                 </Pressable>
@@ -191,8 +236,8 @@ export default function CadernetaCliente() {
             <View style={styles.invoiceCard}>
               <View style={styles.invoiceHeader}>
                 <Pressable
-                  style={styles.invoiceInfo}
-                  onPress={() => router.push(`/(tabs)/faturas/${item.id}`)}
+                  style={({ pressed }) => [styles.invoiceInfo, pressed && { opacity: 0.8 }]}
+                  onPress={() => router.push({pathname: `/(tabs)/faturas/${item.id}` as any, params: { returnTo: `/mais/caderneta/${customerId}` }})}
                 >
                   <Receipt size={20} color={theme.colors.primary} />
                   <View>
@@ -230,7 +275,13 @@ export default function CadernetaCliente() {
               </View>
 
               {/* Botão de Amortização/Recebimento */}
-              <Pressable style={styles.payBtn} onPress={() => setPayingInvoice(item)}>
+              <Pressable
+                style={({ pressed }) => [styles.payBtn, pressed && { opacity: 0.85 }]}
+                onPress={() => {
+                  setPayingInvoice(item);
+                  setAmount(remaining.toString());
+                }}
+              >
                 <Text style={styles.payBtnText}>
                   Receber {remaining.toLocaleString('pt-AO')} Kz
                 </Text>
@@ -270,7 +321,10 @@ export default function CadernetaCliente() {
                     onChangeText={setAmount}
                     autoFocus
                   />
-                  <Pressable style={styles.fullPayChip} onPress={handleFillFullAmount}>
+                  <Pressable
+                    style={({ pressed }) => [styles.fullPayChip, pressed && { opacity: 0.8 }]}
+                    onPress={handleFillFullAmount}
+                  >
                     <Text style={styles.fullPayChipText}>Total</Text>
                   </Pressable>
                 </View>
@@ -286,8 +340,18 @@ export default function CadernetaCliente() {
                     <Text style={styles.modalCancelText}>Cancelar</Text>
                   </Pressable>
 
-                  <Pressable style={styles.modalConfirm} onPress={confirmPayment}>
-                    <Text style={styles.modalConfirmText}>Confirmar</Text>
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.modalConfirm,
+                      (!amount.trim() || Number(amount) <= 0 || submitting) && styles.btnDisabled,
+                      pressed && { opacity: 0.85 },
+                    ]}
+                    onPress={confirmPayment}
+                    disabled={!amount.trim() || Number(amount) <= 0 || submitting}
+                  >
+                    <Text style={styles.modalConfirmText}>
+                      {submitting ? 'A guardar...' : 'Confirmar'}
+                    </Text>
                   </Pressable>
                 </View>
               </View>
@@ -475,7 +539,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
   payBtn: {
-    height: 48, // Fat-Finger
+    height: 48,
     backgroundColor: theme.colors.primary,
     borderRadius: theme.rounded.default,
     justifyContent: 'center',
@@ -581,6 +645,9 @@ const styles = StyleSheet.create({
     paddingVertical: theme.spacing.stackSm,
     paddingHorizontal: theme.spacing.stackLg,
     borderRadius: theme.rounded.default,
+  },
+  btnDisabled: {
+    opacity: 0.5,
   },
   modalConfirmText: {
     ...theme.typography.labelBold,

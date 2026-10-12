@@ -4,9 +4,9 @@ import { getOnboardingStatus } from '@/src/repositories/settings.repository';
 import { isLockEnabled } from '@/src/services/security.service';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
-const SplashIcon = require('@/assets/images/splash-icon.png')
+const SplashIcon = require('@/assets/images/splash-icon.png');
 
 export default function SplashScreen() {
   const [error, setError] = useState<string | null>(null);
@@ -27,10 +27,9 @@ export default function SplashScreen() {
       }
 
       const locked = await isLockEnabled();
-    router.replace(locked ? '/lock' : '/(tabs)');
-
+      router.replace(locked ? '/lock' : '/(tabs)');
     } catch (err) {
-      console.log(err);
+      console.log('Erro ao inicializar app:', err);
       setError('Não foi possível abrir a aplicação. Tenta novamente.');
     }
   }
@@ -39,7 +38,11 @@ export default function SplashScreen() {
     <View style={styles.container}>
       {/* Ícone dentro do container circular */}
       <View style={styles.iconContainer}>
-        <Image source={SplashIcon} style={{objectFit: 'contain', width: 120,}} />
+        <Image 
+          source={SplashIcon} 
+          style={styles.iconImage} 
+          resizeMode="contain" 
+        />
       </View>
 
       {/* Nome da App */}
@@ -50,9 +53,15 @@ export default function SplashScreen() {
         {error ? (
           <View style={styles.errorWrapper}>
             <Text style={styles.errorText}>{error}</Text>
-            <TouchableOpacity style={styles.retryButton} onPress={bootstrap} activeOpacity={0.8}>
+            <Pressable 
+              style={({ pressed }) => [
+                styles.retryButton,
+                pressed && styles.buttonPressed
+              ]} 
+              onPress={bootstrap}
+            >
               <Text style={styles.retryText}>Tentar Novamente</Text>
-            </TouchableOpacity>
+            </Pressable>
           </View>
         ) : (
           <View style={styles.loadingWrapper}>
@@ -81,9 +90,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: theme.spacing.stackLg,
-    // Borda fina para dar estrutura conforme o design system
     borderWidth: 1,
     borderColor: theme.colors.outlineVariant,
+    padding: theme.spacing.stackSm,
+  },
+  iconImage: {
+    width: '100%',
+    height: '100%',
   },
   title: {
     ...theme.typography.headlineLg,
@@ -91,7 +104,7 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.stackLg,
   },
   statusContainer: {
-    height: 80,
+    minHeight: 80,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -117,7 +130,13 @@ const styles = StyleSheet.create({
     paddingVertical: theme.spacing.stackSm,
     paddingHorizontal: theme.spacing.stackMd,
     backgroundColor: theme.colors.primaryContainer,
-    borderRadius: theme.rounded.sm,
+    borderRadius: theme.rounded.default,
+    minHeight: theme.spacing.touchTargetMin,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  buttonPressed: {
+    opacity: 0.8,
   },
   retryText: {
     ...theme.typography.labelBold,

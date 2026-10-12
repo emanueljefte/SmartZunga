@@ -8,7 +8,7 @@ import { db } from '@/src/db/client';
 import { CustomerRepository } from '@/src/repositories/customer.repository';
 import { InvoiceRepository } from '@/src/repositories/invoice.repository';
 import { ProductRepository } from '@/src/repositories/product.repository';
-import { parseVoiceCommand } from '@/src/services/voice-command.service';
+import { ParsedVoiceResult } from '@/src/services/voice-processing.service';
 import { isValidAngolaPhone } from '@/src/utils/validation';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
@@ -24,7 +24,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react-native';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   FlatList,
@@ -38,18 +38,20 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 type Customer = { id: string; name: string; type: 'cliente' | 'fornecedor' };
-type Product = { id: string; name: string; salePrice: number; unit: string; photoUri: string | null, stock: number };
+type Product = { id: string; name: string; salePrice: number; unit: string; photoUri: string | null; stock: number };
 type CartLine = { productId: string; name: string; unitPrice: number; quantity: number };
 
-const productRepo = new ProductRepository(db)
-const customerRepo = new CustomerRepository(db)
-const invoiceRepo = new InvoiceRepository(db)
+const productRepo = new ProductRepository(db);
+const customerRepo = new CustomerRepository(db);
+const invoiceRepo = new InvoiceRepository(db);
 
 const FRACTIONABLE_UNITS = ['kg', 'litro'];
 
 export default function NovaFatura() {
+  const insets = useSafeAreaInsets();
   const [products, setProducts] = useState<Product[]>([]);
   const [search, setSearch] = useState('');
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -68,8 +70,22 @@ export default function NovaFatura() {
   const [showCallSupplier, setShowCallSupplier] = useState(false);
   const [undoState, setUndoState] = useState<{ line: CartLine; timeoutRef: ReturnType<typeof setTimeout> } | null>(null);
 
+  // Estados para Modal de Edição Direta de Quantidade
+  const [editingQuantityProduct, setEditingQuantityProduct] = useState<{ product: Product; currentQty: number } | null>(null);
+  const [customQtyText, setCustomQtyText] = useState('');
+
   const { repeatFrom } = useLocalSearchParams<{ repeatFrom?: string }>();
-  const phoneError = newCustomerPhone.length > 0 && !isValidAngolaPhone(newCustomerPhone)
+  const phoneError = newCustomerPhone.length > 0 && !isValidAngolaPhone(newCustomerPhone);
+
+  // Cálculos de Totais e Validação da Caderneta
+  const total = cart.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
+  const initialPaidNum = Number(initialPaidAmount.replace(/\D/g, '')) || 0;
+  const isOverpaid = paymentStatus === 'caderneta' && initialPaidNum > total;
+  const changeAmount = isOverpaid ? initialPaidNum - total : 0;
+
+  // Refs para temporizadores do Auto Incremento / Decremento no PressIn
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -78,9 +94,11 @@ export default function NovaFatura() {
     }, [])
   );
 
-  // resetar sempre que muda de cliente ou de tipo de pagamento
   useEffect(() => {
-    if (!selectedCustomer) { setPaymentStatus('pago'); setInitialPaidAmount(''); }
+    if (!selectedCustomer) {
+      setPaymentStatus('pago');
+      setInitialPaidAmount('');
+    }
   }, [selectedCustomer]);
 
   useEffect(() => {
@@ -110,29 +128,72 @@ export default function NovaFatura() {
     }
   }, [repeatFrom]);
 
-  function handleVoiceCommand(text: string) {
-    const result = parseVoiceCommand(text, products);
-    if (!result) {
-      Alert.alert('Não encontrei', `Não achei nenhum produto parecido com "${text}".`);
+  function handleVoiceCommand(result: ParsedVoiceResult) {
+    // Se não detetou um item/nome de produto
+    if (!result.item) {
+      Alert.alert('Voz não reconhecida', `Não conseguimos identificar o produto na frase: "${result.rawText}"`);
       return;
     }
+
+    // Pesquisa flexível no catálogo local de produtos
+    const searchTerm = result.item.toLowerCase().trim();
+    const matchedProduct = products.find(
+      (p) =>
+        p.name.toLowerCase() === searchTerm ||
+        p.name.toLowerCase().includes(searchTerm) ||
+        searchTerm.includes(p.name.toLowerCase())
+    );
+
+    if (!matchedProduct) {
+      Alert.alert(
+        'Produto não encontrado',
+        `Não encontramos "${result.item}" no teu catálogo. Desejas pesquisar manualmente?`,
+        [
+          { text: 'Cancelar', style: 'cancel' },
+          { text: 'Pesquisar', onPress: () => setSearch(result.item!) },
+        ]
+      );
+      return;
+    }
+
+    const qtyToAdd = result.quantidade ?? 1;
+    const existingInCart = cart.find((l) => l.productId === matchedProduct.id);
+    const currentQty = existingInCart?.quantity ?? 0;
+    const newQty = currentQty + qtyToAdd;
+
+    // Validação de Stock em tempo real
+    if (matchedProduct.stock !== undefined && newQty > matchedProduct.stock) {
+      setInsufficientStockProduct(matchedProduct);
+      return;
+    }
+
+    // Atualiza o carrinho com o produto e a quantidade extraídos pela voz
     setCart((prev) => {
-      const existing = prev.find((l) => l.productId === result.product.id);
-      if (existing) {
-        return prev.map((l) => (l.productId === result.product.id ? { ...l, quantity: l.quantity + result.quantity } : l));
+      if (existingInCart) {
+        return prev.map((l) =>
+          l.productId === matchedProduct.id ? { ...l, quantity: newQty } : l
+        );
       }
-      return [...prev, { productId: result.product.id, name: result.product.name, unitPrice: result.product.salePrice, quantity: result.quantity }];
+      return [
+        ...prev,
+        {
+          productId: matchedProduct.id,
+          name: matchedProduct.name,
+          unitPrice: matchedProduct.salePrice,
+          quantity: qtyToAdd,
+        },
+      ];
     });
   }
 
   async function handleEmitir() {
-    if (cart.length === 0 || saving) return;
+    if (cart.length === 0 || saving || isOverpaid) return;
     setSaving(true);
     try {
       const invoiceId = await invoiceRepo.create({
         customerId: selectedCustomer?.id,
         paymentStatus,
-        initialPaidAmount: paymentStatus === 'caderneta' ? Number(initialPaidAmount) || 0 : undefined,
+        initialPaidAmount: paymentStatus === 'caderneta' ? initialPaidNum : undefined,
         items: cart.map((l) => ({
           productId: l.productId,
           productName: l.name,
@@ -154,7 +215,7 @@ export default function NovaFatura() {
       const customerId = await customerRepo.create({
         type: 'cliente',
         name: newCustomerName.trim(),
-        phone: newCustomerPhone.length > 0 ? newCustomerPhone.replace(/\D/g, '') : undefined
+        phone: newCustomerPhone.length > 0 ? newCustomerPhone.replace(/\D/g, '') : undefined,
       });
       setSelectedCustomer({ id: customerId, name: newCustomerName.trim(), type: 'cliente' });
       setNewCustomerName('');
@@ -169,7 +230,6 @@ export default function NovaFatura() {
   }
 
   const filtered = products.filter((p) => p.name.toLowerCase().includes(search.toLowerCase().trim()));
-  const total = cart.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
 
   function getIncrement(unit: string): number {
     return FRACTIONABLE_UNITS.includes(unit) ? 0.5 : 1;
@@ -182,6 +242,7 @@ export default function NovaFatura() {
     const wouldBeQty = currentQtyInCart + increment;
 
     if (product.stock !== undefined && wouldBeQty > product.stock) {
+      stopAutoChange();
       setInsufficientStockProduct(product);
       return;
     }
@@ -198,12 +259,66 @@ export default function NovaFatura() {
     const line = cart.find((l) => l.productId === productId);
     if (!line) return;
 
-    if (line.quantity === 1) {
+    if (line.quantity <= 1) {
+      stopAutoChange();
       setCart((prev) => prev.filter((l) => l.productId !== productId));
       setUndoState({ line, timeoutRef: setTimeout(() => setUndoState(null), 5000) });
     } else {
       setCart((prev) => prev.map((l) => (l.productId === productId ? { ...l, quantity: l.quantity - 1 } : l)));
     }
+  }
+
+  // --- Lógica de Auto-Incremento e Decremento Contínuo ---
+  function startAutoChange(action: () => void) {
+    action();
+    timerRef.current = setTimeout(() => {
+      intervalRef.current = setInterval(() => {
+        action();
+      }, 120);
+    }, 350);
+  }
+
+  function stopAutoChange() {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    if (intervalRef.current) clearInterval(intervalRef.current);
+    timerRef.current = null;
+    intervalRef.current = null;
+  }
+
+  // --- Definição Direta da Quantidade via Modal ---
+  function handleSetCustomQuantity() {
+    if (!editingQuantityProduct) return;
+    const parsed = parseFloat(customQtyText.replace(',', '.'));
+
+    if (isNaN(parsed) || parsed <= 0) {
+      setCart((prev) => prev.filter((l) => l.productId !== editingQuantityProduct.product.id));
+      setEditingQuantityProduct(null);
+      return;
+    }
+
+    if (editingQuantityProduct.product.stock !== undefined && parsed > editingQuantityProduct.product.stock) {
+      setEditingQuantityProduct(null);
+      setInsufficientStockProduct(editingQuantityProduct.product);
+      return;
+    }
+
+    setCart((prev) => {
+      const existing = prev.find((l) => l.productId === editingQuantityProduct.product.id);
+      if (existing) {
+        return prev.map((l) => (l.productId === editingQuantityProduct.product.id ? { ...l, quantity: parsed } : l));
+      }
+      return [
+        ...prev,
+        {
+          productId: editingQuantityProduct.product.id,
+          name: editingQuantityProduct.product.name,
+          unitPrice: editingQuantityProduct.product.salePrice,
+          quantity: parsed,
+        },
+      ];
+    });
+
+    setEditingQuantityProduct(null);
   }
 
   function handleUndo() {
@@ -216,20 +331,28 @@ export default function NovaFatura() {
   return (
     <DismissKeyboardView>
       <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
+        style={{ flex: 1, backgroundColor: theme.colors.background }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <View style={styles.container}>
+        <View style={[styles.container, { paddingTop: insets.top }]}>
+          {/* Cabeçalho */}
           <View style={styles.headerRow}>
-            <Pressable style={styles.backBtn} onPress={() => router.back()} hitSlop={12}>
+            <Pressable
+              style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
+              onPress={() => router.back()}
+              hitSlop={12}
+            >
               <ArrowLeft size={22} color={theme.colors.onBackground} />
             </Pressable>
             <Text style={styles.textTitle}>Registar Venda</Text>
-            <View style={{ width: 20 }} />
+            <View style={{ width: 40 }} />
           </View>
-          {/* Selector de Cliente / Caderneta */}
-          <Pressable style={styles.customerSelector} onPress={() => setShowCustomerPicker(true)}>
+
+          {/* Seletor de Cliente / Caderneta */}
+          <Pressable
+            style={({ pressed }) => [styles.customerSelector, pressed && styles.pressed]}
+            onPress={() => setShowCustomerPicker(true)}
+          >
             <User color={theme.colors.primary} size={20} />
             <Text style={styles.customerSelectorText}>
               {selectedCustomer ? selectedCustomer.name : 'Sem cliente (venda avulsa)'}
@@ -257,81 +380,7 @@ export default function NovaFatura() {
             <VoiceInputButton onResult={handleVoiceCommand} size={44} />
           </View>
 
-          {/* Grid / Lista de Produtos */}
-          <FlatList
-            keyboardShouldPersistTaps="handled"
-            data={filtered}
-            keyExtractor={(item) => item.id}
-            contentContainerStyle={styles.list}
-            ListEmptyComponent={
-              products.length === 0 ? (
-                // Nenhum produto cadastrado ainda — orientação clara, não uma busca vazia
-                <View style={styles.noProducts}>
-                  <View style={styles.noProductsIconCircle}>
-                    <Package color={theme.colors.outline} size={36} />
-                  </View>
-                  <Text style={styles.noProductsTitle}>Ainda não tens produtos</Text>
-                  <Text style={styles.noProductsSubtext}>
-                    Cadastra o teu primeiro produto para começares a vender.
-                  </Text>
-                  <Pressable
-                    style={styles.noProductsCta}
-                    onPress={() => router.push('/(tabs)/estoque/novo')}
-                  >
-                    <Plus size={20} color={theme.colors.onPrimary} />
-                    <Text style={styles.noProductsCtaText}>Criar Primeiro Produto</Text>
-                  </Pressable>
-                </View>
-              ) : search.length > 0 ? (
-                // Já existem produtos, mas a busca não encontrou nada
-                <View style={styles.noResults}>
-                  <Text style={styles.noResultsText}>Nenhum produto encontrado para "{search}"</Text>
-                  <Pressable style={styles.createProductBtn} onPress={() => router.push({
-                    pathname: '/(tabs)/estoque/novo',
-                    params: { prefillName: search, returnTo: '/(tabs)/faturas/novo' },
-                  })}>
-                    <Plus size={16} color={theme.colors.primary} />
-                    <Text style={styles.createProductBtnText}>Cadastrar "{search}" como novo produto</Text>
-                  </Pressable>
-                </View>
-              ) : null
-            }
-            renderItem={({ item }) => {
-              const line = cart.find((l) => l.productId === item.id);
-              return (
-                <View style={styles.productRow}>
-                  {item.photoUri ? (
-                    <Image source={{ uri: item.photoUri }} style={styles.productThumb} />
-                  ) : (
-                    <View style={styles.productThumbPlaceholder}>
-                      <Package color={theme.colors.outline} size={24} />
-                    </View>
-                  )}
-                  <Pressable style={styles.productInfo} onPress={() => addOne(item)}>
-                    <Text style={styles.productName}>{item.name}</Text>
-                    <Text style={styles.productPrice}>{item.salePrice.toLocaleString('pt-AO')} Kz / {getUnitSuffix(item.unit, 1)}</Text>
-                  </Pressable>
-
-                  {line ? (
-                    <View style={styles.stepper}>
-                      <Pressable style={styles.stepperBtn} onPress={() => removeOne(item.id)}>
-                        <Minus color={theme.colors.onPrimary} size={16} />
-                      </Pressable>
-                      <Text style={styles.stepperValue}>{line.quantity}</Text>
-                      <Pressable style={styles.stepperBtn} onPress={() => addOne(item)}>
-                        <Plus color={theme.colors.onPrimary} size={16} />
-                      </Pressable>
-                    </View>
-                  ) : (
-                    <Pressable style={styles.addBtn} onPress={() => addOne(item)}>
-                      <Plus color={theme.colors.primary} size={20} />
-                    </Pressable>
-                  )}
-                </View>
-              );
-            }}
-          />
-
+          {/* Seletor de Tipo de Pagamento */}
           {selectedCustomer && (
             <View style={styles.paymentRow}>
               <Pressable
@@ -356,29 +405,152 @@ export default function NovaFatura() {
             </View>
           )}
 
+          {/* Input de Entrada na Caderneta com Validação de Excesso */}
           {selectedCustomer && paymentStatus === 'caderneta' && (
             <View style={styles.partialPayRow}>
               <Text style={styles.partialPayLabel}>Pagou alguma coisa agora? (opcional)</Text>
               <TextInput
-                style={styles.partialPayInput}
-                placeholder="0"
+                style={[
+                  styles.partialPayInput,
+                  isOverpaid && { borderColor: theme.colors.error, borderWidth: 1.5 },
+                ]}
+                placeholder="0 Kz"
                 placeholderTextColor={theme.colors.outline}
                 keyboardType="numeric"
                 value={initialPaidAmount}
                 onChangeText={setInitialPaidAmount}
               />
+              {isOverpaid && (
+                <Text style={styles.overpaidErrorText}>
+                  O valor pago é superior ao total ({total.toLocaleString('pt-AO')} Kz). Troco: {changeAmount.toLocaleString('pt-AO')} Kz. Selecione "Pago agora".
+                </Text>
+              )}
             </View>
           )}
 
+          {/* Lista de Produtos */}
+          <FlatList
+            keyboardShouldPersistTaps="handled"
+            data={filtered}
+            keyExtractor={(item) => item.id}
+            contentContainerStyle={styles.list}
+            ListEmptyComponent={
+              products.length === 0 ? (
+                <View style={styles.noProducts}>
+                  <View style={styles.noProductsIconCircle}>
+                    <Package color={theme.colors.outline} size={36} />
+                  </View>
+                  <Text style={styles.noProductsTitle}>Ainda não tens produtos</Text>
+                  <Text style={styles.noProductsSubtext}>
+                    Cadastra o teu primeiro produto para começares a vender.
+                  </Text>
+                  <Pressable
+                    style={({ pressed }) => [styles.noProductsCta, pressed && styles.pressed]}
+                    onPress={() => router.push('/(tabs)/estoque/novo')}
+                  >
+                    <Plus size={20} color={theme.colors.onPrimary} />
+                    <Text style={styles.noProductsCtaText}>Criar Primeiro Produto</Text>
+                  </Pressable>
+                </View>
+              ) : search.length > 0 ? (
+                <View style={styles.noResults}>
+                  <Text style={styles.noResultsText}>Nenhum produto encontrado para "{search}"</Text>
+                  <Pressable
+                    style={({ pressed }) => [styles.createProductBtn, pressed && styles.pressed]}
+                    onPress={() =>
+                      router.push({
+                        pathname: '/(tabs)/estoque/novo',
+                        params: { prefillName: search, returnTo: '/(tabs)/faturas/novo' },
+                      })
+                    }
+                  >
+                    <Plus size={16} color={theme.colors.primary} />
+                    <Text style={styles.createProductBtnText}>Cadastrar "{search}" como novo produto</Text>
+                  </Pressable>
+                </View>
+              ) : null
+            }
+            renderItem={({ item }) => {
+              const line = cart.find((l) => l.productId === item.id);
+              return (
+                <View style={styles.productRow}>
+                  {item.photoUri ? (
+                    <Image source={{ uri: item.photoUri }} style={styles.productThumb} />
+                  ) : (
+                    <View style={styles.productThumbPlaceholder}>
+                      <Package color={theme.colors.outline} size={24} />
+                    </View>
+                  )}
+                  <Pressable style={styles.productInfo} onPress={() => addOne(item)}>
+                    <Text style={styles.productName}>{item.name}</Text>
+                    <Text style={styles.productPrice}>
+                      {item.salePrice.toLocaleString('pt-AO')} Kz / {getUnitSuffix(item.unit, 1)}
+                    </Text>
+                  </Pressable>
+
+                  {line ? (
+                    <View style={styles.stepper}>
+                      {/* Subtrair com PressIn / PressOut */}
+                      <Pressable
+                        style={({ pressed }) => [styles.stepperBtn, pressed && styles.pressed]}
+                        onPressIn={() => startAutoChange(() => removeOne(item.id))}
+                        onPressOut={stopAutoChange}
+                      >
+                        <Minus color={theme.colors.onPrimary} size={16} />
+                      </Pressable>
+
+                      {/* Quantidade Tocável para Digitação Direta */}
+                      <Pressable
+                        style={styles.stepperValueContainer}
+                        onPress={() => {
+                          stopAutoChange();
+                          setEditingQuantityProduct({ product: item, currentQty: line.quantity });
+                          setCustomQtyText(line.quantity.toString());
+                        }}
+                        hitSlop={8}
+                      >
+                        <Text style={styles.stepperValue}>{line.quantity}</Text>
+                      </Pressable>
+
+                      {/* Adicionar com PressIn / PressOut */}
+                      <Pressable
+                        style={({ pressed }) => [styles.stepperBtn, pressed && styles.pressed]}
+                        onPressIn={() => startAutoChange(() => addOne(item))}
+                        onPressOut={stopAutoChange}
+                      >
+                        <Plus color={theme.colors.onPrimary} size={16} />
+                      </Pressable>
+                    </View>
+                  ) : (
+                    <Pressable
+                      style={({ pressed }) => [styles.addBtn, pressed && styles.pressed]}
+                      onPress={() => addOne(item)}
+                    >
+                      <Plus color={theme.colors.primary} size={20} />
+                    </Pressable>
+                  )}
+                </View>
+              );
+            }}
+          />
+
           {/* Rodapé Fixo do Carrinho e Emissão */}
           {cart.length > 0 && (
-            <View style={styles.footer}>
+            <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
               <View>
                 <Text style={styles.footerLabel}>Total a Pagar</Text>
                 <Text style={styles.footerTotal}>{total.toLocaleString('pt-AO')} Kz</Text>
               </View>
 
-              <Pressable style={styles.confirmBtn} onPress={handleEmitir} disabled={saving}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.confirmBtn,
+                  (saving || isOverpaid) && { opacity: 0.5 },
+                  pressed && !saving && !isOverpaid && styles.pressed,
+                ]}
+                onPress={handleEmitir}
+                disabled={saving || isOverpaid}
+              >
                 <Text style={styles.confirmText}>{saving ? 'A emitir...' : 'Emitir Fatura'}</Text>
               </Pressable>
             </View>
@@ -392,19 +564,56 @@ export default function NovaFatura() {
             onExpire={() => setUndoState(null)}
           />
 
-          {/* Modal de Seleção de Cliente e Estado do Pagamento */}
+          {/* Modal de Alteração Direta da Quantidade */}
+          <Modal visible={!!editingQuantityProduct} transparent animationType="fade">
+            <DismissKeyboardView>
+              <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+                <Pressable style={styles.pickerOverlay} onPress={() => setEditingQuantityProduct(null)}>
+                  <Pressable style={styles.pickerBox} onPress={() => { }}>
+                    <Text style={styles.pickerTitle}>Alterar Quantidade</Text>
+                    <Text style={styles.modalSubtitle}>{editingQuantityProduct?.product.name}</Text>
+
+                    <TextInput
+                      style={styles.customQtyInput}
+                      keyboardType="numeric"
+                      value={customQtyText}
+                      onChangeText={setCustomQtyText}
+                      autoFocus
+                      selectTextOnFocus
+                    />
+
+                    <View style={styles.modalActions}>
+                      <Pressable style={styles.modalCancel} onPress={() => setEditingQuantityProduct(null)}>
+                        <Text style={styles.modalCancelText}>Cancelar</Text>
+                      </Pressable>
+                      <Pressable style={styles.modalConfirm} onPress={handleSetCustomQuantity}>
+                        <Text style={styles.modalConfirmText}>Confirmar</Text>
+                      </Pressable>
+                    </View>
+                  </Pressable>
+                </Pressable>
+              </KeyboardAvoidingView>
+            </DismissKeyboardView>
+          </Modal>
+
+          {/* Modal de Seleção de Cliente */}
           <Modal visible={showCustomerPicker} transparent animationType="slide">
             <DismissKeyboardView>
               <KeyboardAvoidingView
                 style={{ flex: 1 }}
-                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
               >
                 <Pressable style={styles.pickerOverlay} onPress={() => setShowCustomerPicker(false)}>
                   <Pressable style={styles.pickerBox} onPress={() => { }}>
-
                     {!showNewCustomerForm ? (
                       <>
-                        <Pressable style={styles.pickerRow} onPress={() => { setSelectedCustomer(null); setShowCustomerPicker(false); }}>
+                        <Pressable
+                          style={styles.pickerRow}
+                          onPress={() => {
+                            setSelectedCustomer(null);
+                            setShowCustomerPicker(false);
+                          }}
+                        >
                           <Text style={styles.pickerRowText}>Sem cliente (venda avulsa)</Text>
                         </Pressable>
 
@@ -412,9 +621,15 @@ export default function NovaFatura() {
                           keyboardShouldPersistTaps="handled"
                           data={customers}
                           keyExtractor={(item) => item.id}
-                          style={{ maxHeight: 280 }}
+                          style={{ maxHeight: 260 }}
                           renderItem={({ item }) => (
-                            <Pressable style={styles.pickerRow} onPress={() => { setSelectedCustomer(item); setShowCustomerPicker(false); }}>
+                            <Pressable
+                              style={styles.pickerRow}
+                              onPress={() => {
+                                setSelectedCustomer(item);
+                                setShowCustomerPicker(false);
+                              }}
+                            >
                               <Text style={styles.pickerRowText}>{item.name}</Text>
                             </Pressable>
                           )}
@@ -432,15 +647,33 @@ export default function NovaFatura() {
                     ) : (
                       <View style={styles.newCustomerForm}>
                         <Text style={styles.modalLabel}>Nome do cliente</Text>
-                        <TextInput style={styles.modalInput} value={newCustomerName} onChangeText={setNewCustomerName} autoFocus />
+                        <TextInput
+                          style={styles.modalInput}
+                          value={newCustomerName}
+                          onChangeText={setNewCustomerName}
+                          autoFocus
+                          placeholder="Ex: Maria Manuel"
+                          placeholderTextColor={theme.colors.outline}
+                        />
                         <Text style={styles.modalLabel}>Telefone (opcional)</Text>
-                        <TextInput style={styles.modalInput} keyboardType="phone-pad" value={newCustomerPhone} onChangeText={setNewCustomerPhone} />
-                        {phoneError && <Text style={{ color: theme.colors.error }}>Verificar o número de telefone</Text>}
+                        <TextInput
+                          style={styles.modalInput}
+                          keyboardType="phone-pad"
+                          value={newCustomerPhone}
+                          onChangeText={setNewCustomerPhone}
+                          placeholder="9XXXXXXXX"
+                          placeholderTextColor={theme.colors.outline}
+                        />
+                        {phoneError && <Text style={{ color: theme.colors.error, fontSize: 12, marginTop: 4 }}>Número de telefone inválido em Angola</Text>}
                         <View style={styles.modalActions}>
                           <Pressable style={styles.modalCancel} onPress={() => setShowNewCustomerForm(false)}>
                             <Text style={styles.modalCancelText}>Voltar</Text>
                           </Pressable>
-                          <Pressable style={styles.modalConfirm} onPress={handleCreateAndSelectCustomer} disabled={!newCustomerName.trim() || creatingCustomer}>
+                          <Pressable
+                            style={[styles.modalConfirm, (!newCustomerName.trim() || creatingCustomer) && { opacity: 0.6 }]}
+                            onPress={handleCreateAndSelectCustomer}
+                            disabled={!newCustomerName.trim() || creatingCustomer}
+                          >
                             <Text style={styles.modalConfirmText}>{creatingCustomer ? 'A criar...' : 'Criar e Selecionar'}</Text>
                           </Pressable>
                         </View>
@@ -452,8 +685,7 @@ export default function NovaFatura() {
             </DismissKeyboardView>
           </Modal>
 
-          {/* modal de aviso, com dois caminhos: comprar mais ou ligar ao fornecedor */}
-
+          {/* Modal de Aviso de Stock Insuficiente */}
           <Modal visible={!!insufficientStockProduct} transparent animationType="fade">
             <Pressable style={styles.pickerOverlay} onPress={() => setInsufficientStockProduct(null)}>
               <Pressable style={styles.pickerBox} onPress={() => { }}>
@@ -468,17 +700,14 @@ export default function NovaFatura() {
                 <Pressable
                   style={styles.modalPrimaryBtn}
                   onPress={() => {
-                    router.push(`/(tabs)/estoque/produto/${insufficientStockProduct?.id}`);
+                    router.push({pathname: `/(tabs)/estoque/produto/${insufficientStockProduct?.id}` as any, params: {returnTo: '/(tabs)/faturas/novo'}});
                     setInsufficientStockProduct(null);
                   }}
                 >
                   <Text style={styles.modalPrimaryBtnText}>Repor Stock Agora</Text>
                 </Pressable>
 
-                <Pressable
-                  style={styles.modalSecondaryBtn}
-                  onPress={() => setShowCallSupplier(true)}
-                >
+                <Pressable style={styles.modalSecondaryBtn} onPress={() => setShowCallSupplier(true)}>
                   <Text style={styles.modalSecondaryBtnText}>Ligar ao Fornecedor</Text>
                 </Pressable>
 
@@ -493,7 +722,10 @@ export default function NovaFatura() {
             visible={showCallSupplier}
             productId={insufficientStockProduct?.id ?? null}
             productName={insufficientStockProduct?.name}
-            onClose={() => { setShowCallSupplier(false); setInsufficientStockProduct(null); }}
+            onClose={() => {
+              setShowCallSupplier(false);
+              setInsufficientStockProduct(null);
+            }}
           />
         </View>
       </KeyboardAvoidingView>
@@ -506,388 +738,432 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: theme.colors.background,
   },
-  headerRow: { flexDirection: 'row', gap: 10, justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: 20, alignItems: 'center', marginVertical: 16, },
-  header: { flexDirection: 'row', gap: 10, paddingHorizontal: 20, alignItems: 'center', marginVertical: 16, },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
   backBtn: {
     width: 40,
     height: 40,
-    borderRadius: theme.rounded.full,
-    backgroundColor: theme.colors.surfaceContainerLow,
+    borderRadius: 20,
+    backgroundColor: theme.colors.surfaceVariant,
     justifyContent: 'center',
     alignItems: 'center',
   },
   textTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
     color: theme.colors.onBackground,
-    fontSize: 22,
-    fontWeight: '700',
   },
   customerSelector: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: theme.colors.surfaceContainerLow,
-    marginHorizontal: theme.spacing.marginMobile,
-    marginTop: theme.spacing.stackMd,
-    padding: theme.spacing.stackMd,
-    borderRadius: theme.rounded.default,
-    gap: theme.spacing.stackSm,
+    backgroundColor: theme.colors.surface,
+    marginHorizontal: 16,
+    marginBottom: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: theme.colors.outlineVariant,
   },
   customerSelectorText: {
     flex: 1,
-    ...theme.typography.labelBold,
-    color: theme.colors.onBackground,
+    marginLeft: 10,
+    fontSize: 14,
+    fontWeight: '600',
+    color: theme.colors.onSurface,
   },
-  searchBox: { flex: 1, flexDirection: 'row', alignItems: 'center', backgroundColor: theme.colors.surfaceContainerLow, borderRadius: 12, paddingHorizontal: 14 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginHorizontal: 16,
+    marginBottom: 12,
+    gap: 8,
+  },
+  searchBox: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.surface,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    height: 44,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
   searchInput: {
     flex: 1,
-    ...theme.typography.bodyMd,
-    color: theme.colors.onBackground,
+    marginLeft: 8,
+    fontSize: 14,
+    color: theme.colors.onSurface,
+  },
+  paymentRow: {
+    flexDirection: 'row',
+    marginHorizontal: 16,
+    marginBottom: 12,
+    gap: 8,
+  },
+  paymentChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+    gap: 6,
+  },
+  paymentChipActive: {
+    backgroundColor: theme.colors.primary,
+    borderColor: theme.colors.primary,
+  },
+  paymentChipActiveCaderneta: {
+    backgroundColor: theme.colors.tertiary ?? theme.colors.primary,
+    borderColor: theme.colors.tertiary ?? theme.colors.primary,
+  },
+  paymentChipText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: theme.colors.onSurface,
+  },
+  paymentChipTextActive: {
+    color: theme.colors.onPrimary,
+  },
+  partialPayRow: {
+    marginHorizontal: 16,
+    marginBottom: 12,
+  },
+  partialPayLabel: {
+    fontSize: 12,
+    color: theme.colors.outline,
+    marginBottom: 4,
+  },
+  partialPayInput: {
+    backgroundColor: theme.colors.surface,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 14,
+    color: theme.colors.onSurface,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  overpaidErrorText: {
+    color: theme.colors.error,
+    fontSize: 12,
+    marginTop: 4,
   },
   list: {
-    paddingHorizontal: theme.spacing.marginMobile,
-    paddingBottom: 120,
+    paddingHorizontal: 16,
+    paddingBottom: 100,
   },
   productRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: theme.colors.surfaceContainerLowest,
-    padding: theme.spacing.stackSm,
-    borderRadius: theme.rounded.default,
-    marginBottom: theme.spacing.stackSm,
+    backgroundColor: theme.colors.surface,
+    padding: 12,
+    borderRadius: 12,
+    marginBottom: 8,
     borderWidth: 1,
     borderColor: theme.colors.outlineVariant,
   },
   productThumb: {
     width: 48,
     height: 48,
-    borderRadius: theme.rounded.sm,
+    borderRadius: 8,
+    marginRight: 12,
   },
   productThumbPlaceholder: {
     width: 48,
     height: 48,
-    borderRadius: theme.rounded.sm,
-    backgroundColor: theme.colors.surfaceContainerHigh,
+    borderRadius: 8,
+    backgroundColor: theme.colors.surfaceVariant,
+    justifyContent: 'center',
     alignItems: 'center',
-    justifyContent: 'center'
+    marginRight: 12,
   },
   productInfo: {
     flex: 1,
-    marginLeft: theme.spacing.stackMd,
   },
   productName: {
-    ...theme.typography.labelBold,
-    color: theme.colors.onBackground,
+    fontSize: 15,
+    fontWeight: '600',
+    color: theme.colors.onSurface,
   },
   productPrice: {
-    ...theme.typography.bodyMd,
-    color: theme.colors.primary,
-    fontWeight: '700',
-  },
-  addBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: theme.rounded.full,
-    backgroundColor: theme.colors.surfaceContainerLow,
-    justifyContent: 'center',
-    alignItems: 'center',
+    fontSize: 13,
+    color: theme.colors.outline,
+    marginTop: 2,
   },
   stepper: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: theme.colors.surfaceContainer,
-    borderRadius: theme.rounded.full,
-    padding: 2,
-    gap: theme.spacing.stackSm,
+    backgroundColor: theme.colors.surfaceVariant,
+    borderRadius: 8,
+    padding: 4,
   },
   stepperBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: theme.rounded.full,
+    width: 28,
+    height: 28,
+    borderRadius: 6,
     backgroundColor: theme.colors.primary,
     justifyContent: 'center',
     alignItems: 'center',
   },
+  stepperValueContainer: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
   stepperValue: {
-    ...theme.typography.labelBold,
-    color: theme.colors.onBackground,
+    fontSize: 14,
+    fontWeight: 'bold',
+    color: theme.colors.onSurface,
+    textDecorationLine: 'underline',
+  },
+  addBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: theme.colors.surfaceVariant,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  pressed: {
+    opacity: 0.7,
   },
   footer: {
-    // position: 'absolute',
-    // bottom: 0,
-    // left: 0,
-    // right: 0,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: theme.colors.surfaceContainerLowest,
-    paddingHorizontal: theme.spacing.marginMobile,
-    paddingVertical: theme.spacing.stackMd,
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: theme.colors.surface,
     borderTopWidth: 1,
     borderTopColor: theme.colors.outlineVariant,
-    // marginBottom: 20
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    elevation: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
   },
   footerLabel: {
-    ...theme.typography.bodyMd,
-    color: theme.colors.onSurfaceVariant,
+    fontSize: 12,
+    color: theme.colors.outline,
   },
   footerTotal: {
-    ...theme.typography.headlineLg,
+    fontSize: 18,
+    fontWeight: 'bold',
     color: theme.colors.primary,
   },
   confirmBtn: {
-    height: 56, // Fat-Finger
     backgroundColor: theme.colors.primary,
-    borderRadius: theme.rounded.full,
-    paddingHorizontal: theme.spacing.stackLg,
-    justifyContent: 'center',
-    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 10,
   },
   confirmText: {
-    ...theme.typography.mobileAction,
     color: theme.colors.onPrimary,
-  },
-  pickerRow: {
-    paddingVertical: theme.spacing.stackMd,
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.surfaceContainer,
-  },
-  pickerRowText: {
-    ...theme.typography.bodyLg,
-    color: theme.colors.onBackground,
-  },
-  paymentRow: {
-    flexDirection: 'row',
-    gap: 10,
-    paddingHorizontal: 20,
-    marginTop: 10,
-  },
-  paymentChip: {
-    flex: 1,
-    flexDirection: 'row',
-    gap: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: theme.colors.surfaceContainerLow,
-    borderRadius: 12,
-    paddingVertical: 12,
-  },
-  paymentChipActive: {
-    backgroundColor: theme.colors.primary,
-  },
-  paymentChipActiveCaderneta: {
-    backgroundColor: theme.colors.tertiary,
-  },
-  paymentChipText: {
-    color: theme.colors.onSurface,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  paymentChipTextActive: {
-    color: theme.colors.onPrimary,
-  },
-  partialPayRow: {
-    paddingHorizontal: 20,
-    marginTop: 12,
-  },
-  partialPayLabel: {
-    color: theme.colors.onSurfaceVariant,
-    fontSize: 13,
-    marginBottom: 6,
-  },
-  partialPayInput: {
-    backgroundColor: theme.colors.surfaceContainerLow,
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    fontSize: 16,
-    color: theme.colors.onSurface,
-  },
-  noResults: {
-    alignItems: 'center',
-    paddingVertical: 32,
-    paddingHorizontal: 20,
-    gap: 12,
-  },
-  noResultsText: {
-    color: theme.colors.onSurfaceVariant,
-    fontSize: 14,
-    textAlign: 'center',
-  },
-  createProductBtn: {
-    flexDirection: 'row',
-    gap: 8,
-    alignItems: 'center',
-    backgroundColor: theme.colors.surfaceContainerLow,
-    borderRadius: 12,
-    paddingVertical: 12,
-    paddingHorizontal: 18,
-  },
-  createProductBtnText: {
-    color: theme.colors.primary,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  newCustomerBtn: {
-    flexDirection: 'row',
-    gap: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 14,
-    marginTop: 4,
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.outlineVariant,
-  },
-  newCustomerBtnText: {
-    color: theme.colors.primary,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  newCustomerForm: {
-    gap: 4,
-  },
-  modalLabel: {
-    color: theme.colors.onSurfaceVariant,
-    fontSize: 13,
-    marginTop: 12,
-    marginBottom: 6,
-  },
-  modalInput: {
-    backgroundColor: theme.colors.surfaceContainer,
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    fontSize: 16,
-    color: theme.colors.onSurface,
-  },
-  modalActions: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 16,
-  },
-  modalCancel: {
-    flex: 1,
-    backgroundColor: theme.colors.surfaceContainer,
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  modalCancelText: {
-    color: theme.colors.onSurfaceVariant,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  modalConfirm: {
-    flex: 1,
-    backgroundColor: theme.colors.primary,
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  modalConfirmText: {
-    color: theme.colors.onPrimary,
-    fontSize: 14,
-    fontWeight: '600',
+    fontWeight: 'bold',
+    fontSize: 15,
   },
   noProducts: {
     alignItems: 'center',
-    paddingVertical: 48,
-    paddingHorizontal: 24,
-    gap: 8,
+    justifyContent: 'center',
+    paddingVertical: 40,
   },
   noProductsIconCircle: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: theme.colors.surfaceContainerLow,
-    alignItems: 'center',
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: theme.colors.surfaceVariant,
     justifyContent: 'center',
-    marginBottom: 8,
+    alignItems: 'center',
+    marginBottom: 12,
   },
   noProductsTitle: {
+    fontSize: 16,
+    fontWeight: 'bold',
     color: theme.colors.onSurface,
-    fontSize: 17,
-    fontWeight: '700',
   },
   noProductsSubtext: {
-    color: theme.colors.onSurfaceVariant,
-    fontSize: 14,
+    fontSize: 13,
+    color: theme.colors.outline,
     textAlign: 'center',
+    marginHorizontal: 32,
+    marginTop: 4,
+    marginBottom: 16,
   },
   noProductsCta: {
     flexDirection: 'row',
-    gap: 8,
     alignItems: 'center',
     backgroundColor: theme.colors.primary,
-    borderRadius: 12,
-    paddingVertical: 14,
-    paddingHorizontal: 24,
-    marginTop: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 8,
+    gap: 6,
   },
   noProductsCtaText: {
     color: theme.colors.onPrimary,
-    fontSize: 15,
+    fontWeight: '600',
+  },
+  noResults: {
+    alignItems: 'center',
+    paddingVertical: 24,
+  },
+  noResultsText: {
+    color: theme.colors.outline,
+    fontSize: 14,
+    marginBottom: 12,
+  },
+  createProductBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  createProductBtnText: {
+    color: theme.colors.primary,
     fontWeight: '600',
   },
   pickerOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.5)',
-    alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 20,
   },
   pickerBox: {
-    backgroundColor: theme.colors.surfaceContainerLowest,
-    borderRadius: 20,
-    padding: 20,
-    width: '85%',
+    backgroundColor: theme.colors.surface,
+    borderRadius: 16,
+    padding: 16,
+    elevation: 5,
+  },
+  pickerTitle: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: theme.colors.onSurface,
+  },
+  pickerRow: {
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.outlineVariant,
+  },
+  pickerRowText: {
+    fontSize: 15,
+    color: theme.colors.onSurface,
+  },
+  newCustomerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    gap: 8,
+  },
+  newCustomerBtnText: {
+    color: theme.colors.primary,
+    fontWeight: '600',
+  },
+  pickerClose: {
+    alignItems: 'center',
+    paddingVertical: 12,
+    marginTop: 8,
+  },
+  pickerCloseText: {
+    color: theme.colors.outline,
+    fontWeight: '600',
+  },
+  newCustomerForm: {
+    gap: 8,
+  },
+  modalLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: theme.colors.onSurface,
+    marginTop: 6,
+  },
+  modalSubtitle: {
+    fontSize: 13,
+    color: theme.colors.outline,
+    marginTop: 4,
+    marginBottom: 12,
+  },
+  customQtyInput: {
+    backgroundColor: theme.colors.surfaceVariant,
+    borderRadius: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    fontSize: 22,
+    fontWeight: 'bold',
+    color: theme.colors.onSurface,
+    textAlign: 'center',
+    marginVertical: 12,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  modalInput: {
+    backgroundColor: theme.colors.surfaceVariant,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: theme.colors.onSurface,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 12,
+    marginTop: 16,
+  },
+  modalCancel: {
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+  },
+  modalCancelText: {
+    color: theme.colors.outline,
+    fontWeight: '600',
+  },
+  modalConfirm: {
+    backgroundColor: theme.colors.primary,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+  },
+  modalConfirmText: {
+    color: theme.colors.onPrimary,
+    fontWeight: 'bold',
   },
   insufficientHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
     marginBottom: 8,
-  },
-  pickerTitle: {
-    color: theme.colors.onSurface,
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  modalSubtitle: {
-    color: theme.colors.onSurfaceVariant,
-    fontSize: 13,
-    marginBottom: 16,
   },
   modalPrimaryBtn: {
     backgroundColor: theme.colors.primary,
-    borderRadius: 12,
-    paddingVertical: 14,
+    paddingVertical: 12,
+    borderRadius: 8,
     alignItems: 'center',
-    marginBottom: 10,
+    marginBottom: 8,
   },
   modalPrimaryBtnText: {
     color: theme.colors.onPrimary,
-    fontSize: 14,
-    fontWeight: '600',
+    fontWeight: 'bold',
   },
   modalSecondaryBtn: {
-    backgroundColor: theme.colors.surfaceContainer,
-    borderRadius: 12,
-    paddingVertical: 14,
+    backgroundColor: theme.colors.surfaceVariant,
+    paddingVertical: 12,
+    borderRadius: 8,
     alignItems: 'center',
-    marginBottom: 10,
   },
   modalSecondaryBtnText: {
     color: theme.colors.onSurface,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  pickerClose: {
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
-  pickerCloseText: {
-    color: theme.colors.onSurfaceVariant,
-    fontSize: 13,
     fontWeight: '600',
   },
 });

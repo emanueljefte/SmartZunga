@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm"
 import { customers, invoices } from "../db/schema"
 import { BaseRepository } from "./base.repository"
+import { InvoiceRepository } from "./invoice.repository"
 
 type NewCustomer = {
     type: 'cliente' | 'fornecedor'
@@ -29,5 +30,11 @@ export class CustomerRepository extends BaseRepository<typeof customers> {
             .groupBy(invoices.customerId)
             .having(sql`COUNT(*) >= 2`);
         return result.length;
+    }
+
+    async canDelete(customerId: string): Promise<boolean> {
+        const invoiceRepo = new InvoiceRepository(this.db)
+        const debts = await invoiceRepo.getDebtsForCustomer(customerId)
+        return debts.length === 0;
     }
 }

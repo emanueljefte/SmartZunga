@@ -50,8 +50,10 @@ export default function Register() {
     try {
       await registerAccount({ name: name.trim(), phone: `+244${phone.trim()}`, pin });
       router.replace('/(tabs)/mais/conta');
-    } catch {
+    } catch (error) {
       Alert.alert('Erro', 'Não foi possível criar a conta.');
+      console.log(error);
+      
       setSaving(false);
     }
   }
@@ -60,7 +62,8 @@ export default function Register() {
     <DismissKeyboardView>
       <KeyboardAvoidingView
         style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
       >
         {/* Botão Voltar */}
         <View style={styles.topBar}>
@@ -73,6 +76,7 @@ export default function Register() {
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
+          automaticallyAdjustKeyboardInsets={true}
         >
           {/* 1. Header do Brand */}
           <View style={styles.brandContainer}>

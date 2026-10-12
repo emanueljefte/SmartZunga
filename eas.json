@@ -7,11 +7,15 @@
     "development": {
       "developmentClient": true,
       "distribution": "internal",
-      "android": {"gradleCommand": ":app:assembleDebug"}
+      "android": {"gradleCommand": ":app:assembleDebug", "buildType": "apk"}
     },
     "preview": {
       "distribution": "internal",
-      "android": {"buildType": "apk"}
+      "android": {"buildType": "apk"},
+      "channel": "preview",
+      "env": {
+        "APP_VARIANT": "slim"
+      }
     },
     "production": {
       "autoIncrement": true

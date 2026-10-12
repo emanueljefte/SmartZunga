@@ -1,6 +1,6 @@
+import { AlertConfig, AppAlertModal } from '@/src/components/AppAlertModal';
 import { DismissKeyboardView } from '@/src/components/DismissKeyboardView';
 import { Skeleton } from '@/src/components/Skeleton';
-import { VoiceInputButton } from '@/src/components/VoiceInputButton';
 import { ENTRADA_REASONS, SAIDA_REASONS } from '@/src/constants/movement-reasons';
 import { theme } from '@/src/constants/theme';
 import { getPriceLabel, getUnitSuffix } from '@/src/constants/unit-labels';
@@ -10,7 +10,6 @@ import { InventoryRepository } from '@/src/repositories/inventory.repository';
 import { ProductSupplierRepository } from '@/src/repositories/product-supplier.repository';
 import { ProductRepository } from '@/src/repositories/product.repository';
 import { getSettingValue } from '@/src/repositories/settings.repository';
-import { markTrustedSystemTransition } from '@/src/services/security.service';
 import { parseQuantityFromVoice } from '@/src/services/voice-command.service';
 import { isValidAngolaPhone } from '@/src/utils/validation';
 import * as Print from 'expo-print';
@@ -27,13 +26,13 @@ import {
   Pencil,
   Phone,
   Plus,
+  Trash2,
   UserPlus,
-  X
+  X,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -43,7 +42,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  View
+  View,
 } from 'react-native';
 
 const productRepo = new ProductRepository(db);
@@ -51,7 +50,7 @@ const inventoryRepo = new InventoryRepository(db);
 const customerRepo = new CustomerRepository(db);
 const productSupplierRepo = new ProductSupplierRepository(db);
 
-type Product = { id: string; name: string; unit: string; salePrice: number; };
+type Product = { id: string; name: string; unit: string; salePrice: number };
 type Movement = {
   id: string;
   type: 'entrada' | 'saida' | 'ajuste' | null;
@@ -61,11 +60,17 @@ type Movement = {
 };
 type Supplier = { id: string; name: string; phone: string | null };
 
-type LastPurchase = { productName: string; quantity: number; unit: string; unitCost: number; total: number; date: Date };
-
+type LastPurchase = {
+  productName: string;
+  quantity: number;
+  unit: string;
+  unitCost: number;
+  total: number;
+  date: Date;
+};
 
 export default function ProdutoDetalhe() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, returnTo } = useLocalSearchParams<{ id: string; returnTo: string; }>();
   const [product, setProduct] = useState<Product | null>(null);
   const [movements, setMovements] = useState<Movement[]>([]);
   const [stock, setStock] = useState(0);
@@ -74,13 +79,16 @@ export default function ProdutoDetalhe() {
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [allSuppliers, setAllSuppliers] = useState<Supplier[]>([]);
   const [showSupplierPicker, setShowSupplierPicker] = useState(false);
-  const [reasonCategory, setReasonCategory] = useState<string | null>(null);
+  
+  // Alterado para inicializar com ''
+  const [reasonCategory, setReasonCategory] = useState<string>('');
+  
   const [unitCost, setUnitCost] = useState('');
   const [showNewSupplierForm, setShowNewSupplierForm] = useState(false);
   const [newSupplierName, setNewSupplierName] = useState('');
   const [newSupplierPhone, setNewSupplierPhone] = useState('');
   const [creatingSupplier, setCreatingSupplier] = useState(false);
-  const [costMode, setCostMode] = useState<'por_unidade' | 'total_lote'>('por_unidade');
+
   const [totalQuantityReceived, setTotalQuantityReceived] = useState('');
   const [totalPaid, setTotalPaid] = useState('');
   const [showHelper, setShowHelper] = useState(false);
@@ -89,25 +97,59 @@ export default function ProdutoDetalhe() {
   const [lastPurchase, setLastPurchase] = useState<LastPurchase | null>(null);
   const [showPurchaseReceiptPrompt, setShowPurchaseReceiptPrompt] = useState(false);
   const [generatingReceipt, setGeneratingReceipt] = useState(false);
-  const [showSupplierSelectForReceipt, setShowSupplierSelectForReceipt] = useState(false);
-  const [selectedSupplierForReceipt, setSelectedSupplierForReceipt] = useState<Supplier | null>(null);
-  const [previewUri, setPreviewUri] = useState<string | null>(null);
 
+  // Estado para o alerta customizado
+  const [alertConfig, setAlertConfig] = useState<AlertConfig>({
+    visible: false,
+    title: '',
+    message: '',
+  });
 
+  const showAlert = (
+    title: string,
+    message: string,
+    type: 'success' | 'warning' | 'danger' | 'info' = 'info',
+    confirmText = 'OK',
+    onConfirm?: () => void,
+    showCancel = false,
+    onCancel?: () => void
+  ) => {
+    setAlertConfig({
+      visible: true,
+      title,
+      message,
+      type,
+      showCancel,
+      confirmText,
+      onConfirm: () => {
+        setAlertConfig((prev) => ({ ...prev, visible: false }));
+        if (onConfirm) onConfirm();
+      },
+      onCancel: () => {
+        setAlertConfig((prev) => ({ ...prev, visible: false }));
+        if (onCancel) onCancel();
+      },
+    });
+  };
+
+  const selectedSupplierForReceipt = suppliers[0] ?? null;
 
   const reasons = modalType === 'entrada' ? ENTRADA_REASONS : SAIDA_REASONS;
   const phoneError = newSupplierPhone.length > 0 && !isValidAngolaPhone(newSupplierPhone);
-  const calculatedUnitCost = Number(totalQuantityReceived) > 0 && Number(totalPaid) > 0
-    ? Number(totalPaid) / Number(totalQuantityReceived)
-    : 0;
+  const calculatedUnitCost =
+    Number(totalQuantityReceived) > 0 && Number(totalPaid) > 0
+      ? Number(totalPaid) / Number(totalQuantityReceived)
+      : 0;
+
   useFocusEffect(
     useCallback(() => {
       load();
     }, [id])
   );
 
+  // Reseta a categoria de motivo para string vazia ao alterar o modalType
   useEffect(() => {
-    setReasonCategory(null);
+    setReasonCategory('');
     setUnitCost('');
   }, [modalType]);
 
@@ -166,7 +208,7 @@ export default function ProdutoDetalhe() {
       setShowSupplierPicker(false);
       load();
     } catch {
-      Alert.alert('Erro', 'Não foi possível criar o fornecedor.');
+      showAlert('Erro', 'Não foi possível criar o fornecedor.', 'danger');
     } finally {
       setCreatingSupplier(false);
     }
@@ -187,7 +229,7 @@ export default function ProdutoDetalhe() {
     return (text: string) => {
       const quantity = parseQuantityFromVoice(text);
       if (quantity === null) {
-        Alert.alert('Não percebi', `Não consegui entender um número em "${text}". Escreve o valor.`);
+        showAlert('Não percebi', `Não consegui entender um número em "${text}". Escreve o valor.`, 'warning');
         return;
       }
       setter(String(quantity));
@@ -200,17 +242,20 @@ export default function ProdutoDetalhe() {
     let quantity: number;
     let unitCostValue: number | undefined;
 
-    if (modalType === 'entrada' && reasonCategory === 'compra' && costMode === 'total_lote') {
+    if (modalType === 'entrada' && reasonCategory === 'compra') {
       quantity = Number(totalQuantityReceived);
       unitCostValue = calculatedUnitCost;
     } else {
       quantity = Number(amount);
-      unitCostValue = modalType === 'entrada' && reasonCategory === 'compra' ? Number(unitCost) || undefined : undefined;
+      unitCostValue =
+        modalType === 'entrada' && reasonCategory === 'compra'
+          ? Number(unitCost) || undefined
+          : undefined;
     }
 
     if (quantity <= 0) return;
 
-    const movementId = await inventoryRepo.addMovement({
+    await inventoryRepo.addMovement({
       productId: id,
       type: modalType,
       quantity,
@@ -222,33 +267,52 @@ export default function ProdutoDetalhe() {
     const totalPaidAmount = unitCostValue ? unitCostValue * quantity : 0;
 
     if (modalType === 'entrada' && reasonCategory === 'compra' && totalPaidAmount > 0) {
-      setLastPurchase({ productName: product!.name, quantity, unit: product!.unit, unitCost: unitCostValue!, total: totalPaidAmount, date: new Date() });
-
-      if (suppliers.length > 1) {
-        setShowSupplierSelectForReceipt(true); // pede para escolher, antes do prompt do comprovativo
-      } else {
-        setSelectedSupplierForReceipt(suppliers[0] ?? null);
-        setShowPurchaseReceiptPrompt(true);
-      }
-    }
-    // reset geral
-    setAmount(''); setReasonCategory(null); setUnitCost('');
-    setTotalQuantityReceived(''); setTotalPaid(''); setHelperPackages(''); setHelperUnitsEach('');
-    setCostMode('por_unidade'); setShowHelper(false);
-    setModalType(null);
-    load();
-
-    // Se foi uma compra com custo definido, oferece o comprovativo
-    if (modalType === 'entrada' && reasonCategory === 'compra' && totalPaidAmount > 0) {
-      setLastPurchase({ productName: product!.name, quantity, unit: product!.unit, unitCost: unitCostValue!, total: totalPaidAmount, date: new Date() });
+      setLastPurchase({
+        productName: product!.name,
+        quantity,
+        unit: product!.unit,
+        unitCost: unitCostValue!,
+        total: totalPaidAmount,
+        date: new Date(),
+      });
       setShowPurchaseReceiptPrompt(true);
     }
+
+    // Reset aos campos do formulário
+    setAmount('');
+    setReasonCategory('');
+    setUnitCost('');
+    setTotalQuantityReceived('');
+    setTotalPaid('');
+    setHelperPackages('');
+    setHelperUnitsEach('');
+    setShowHelper(false);
+    setModalType(null);
+
+    load();
   }
 
-  async function handleGeneratePurchaseReceipt() {
+  function handleDelete() {
+    showAlert(
+      'Eliminar produto',
+      `Tens a certeza que queres eliminar "${product!.name}"? O histórico de faturas já emitidas não é afetado, mas o produto deixa de aparecer no stock.`,
+      'danger',
+      'Eliminar',
+      async () => {
+        try {
+          await productRepo.softDelete(id);
+          router.dismissTo('/(tabs)/estoque');
+        } catch {
+          showAlert('Erro', 'Não foi possível eliminar o produto.', 'danger');
+        }
+      },
+      true
+    );
+  }
+
+  async function handleExportReceiptPDF() {
     if (!lastPurchase) return;
     setGeneratingReceipt(true);
-
     try {
       const businessName = (await getSettingValue('business_name')) ?? 'SmartZunga';
       const supplierName = selectedSupplierForReceipt?.name ?? 'Fornecedor';
@@ -273,54 +337,46 @@ export default function ProdutoDetalhe() {
           <div class="header">
             <div class="title">${businessName}</div>
             <div class="subtitle">Comprovativo de Compra</div>
-            <div class="subtitle">${lastPurchase.date.toLocaleDateString('pt-AO', { day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</div>
+            <div class="subtitle">${lastPurchase.date.toLocaleDateString('pt-AO', {
+              day: '2-digit',
+              month: 'long',
+              year: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+            })}</div>
           </div>
           <div class="divider"></div>
           <div class="row"><span>Fornecedor</span><span>${supplierName}</span></div>
           <div class="row"><span>Produto</span><span>${lastPurchase.productName}</span></div>
           <div class="row"><span>Quantidade</span><span>${lastPurchase.quantity} ${lastPurchase.unit}</span></div>
-          <div class="row"><span>Preço unitário</span><span>${lastPurchase.unitCost.toLocaleString('pt-AO')} Kz</span></div>
+          <div class="row"><span>Preço unitário</span><span>${lastPurchase.unitCost.toLocaleString(
+            'pt-AO'
+          )} Kz</span></div>
           <div class="divider"></div>
-          <div class="total-row">Total pago: ${lastPurchase.total.toLocaleString('pt-AO')} Kz</div>
+          <div class="total-row">Total pago: ${lastPurchase.total.toLocaleString(
+            'pt-AO'
+          )} Kz</div>
           <div class="footer"><p>Documento gerado via SmartZunga</p></div>
         </body>
       </html>
     `;
-
       const { uri } = await Print.printToFileAsync({ html });
-
-      setPreviewUri(uri)
+      await Sharing.shareAsync(uri, { UTI: '.pdf', mimeType: 'application/pdf' });
     } catch {
-      Alert.alert('Erro', 'Não foi possível gerar o comprovativo.');
+      showAlert('Erro', 'Não foi possível gerar o PDF.', 'danger');
     } finally {
       setGeneratingReceipt(false);
     }
   }
 
-  async function handleExportReceiptPDF() {
-  if (!lastPurchase) return;
-  setGeneratingReceipt(true);
-  try {
-    const businessName = (await getSettingValue('business_name')) ?? 'SmartZunga';
-    const supplierName = selectedSupplierForReceipt?.name ?? 'Fornecedor';
-
-    const html = `<!-- mesmo HTML já construído anteriormente -->`;
-    const { uri } = await Print.printToFileAsync({ html });
-    await Sharing.shareAsync(uri, { UTI: '.pdf', mimeType: 'application/pdf' });
-  } catch {
-    Alert.alert('Erro', 'Não foi possível gerar o PDF.');
-  } finally {
-    setGeneratingReceipt(false);
-  }
-}
-
-  async function handleSharePreview() {
-    if (!previewUri) return;
-    markTrustedSystemTransition()
-    await Sharing.shareAsync(previewUri, { UTI: '.pdf', mimeType: 'application/pdf' });
-    setPreviewUri(null);
-    setShowPurchaseReceiptPrompt(false);
-  }
+  const isFormInvalid =
+    !reasonCategory ||
+    (modalType === 'entrada' && reasonCategory === 'compra'
+      ? !totalQuantityReceived ||
+        !totalPaid ||
+        Number(totalQuantityReceived) <= 0 ||
+        Number(totalPaid) <= 0
+      : !amount || Number(amount) <= 0);
 
   if (!product) {
     return (
@@ -343,15 +399,34 @@ export default function ProdutoDetalhe() {
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <Pressable style={styles.backBtn} onPress={() => router.back()} hitSlop={12}>
+        <Pressable style={styles.backBtn} onPress={() => {
+          if (returnTo) {
+            router.replace(returnTo as any)
+          } else {
+            router.back()
+          } 
+        }} hitSlop={12}>
           <ArrowLeft size={22} color={theme.colors.onBackground} />
         </Pressable>
         <Text style={styles.headerTitle} numberOfLines={1}>
           {product.name}
         </Text>
-        <Pressable style={styles.editBtn} onPress={() => router.push(`/(tabs)/estoque/produto/editar?id=${id}`)} hitSlop={12}>
-          <Pencil size={20} color={theme.colors.primary} />
-        </Pressable>
+        <View style={{ flexDirection: 'row' }}>
+          <Pressable
+            style={styles.editBtn}
+            onPress={() => router.push(`/(tabs)/estoque/produto/editar?id=${id}`)}
+            hitSlop={12}
+          >
+            <Pencil size={20} color={theme.colors.primary} />
+          </Pressable>
+          <Pressable
+            style={({ pressed }) => [styles.iconBtn, styles.deleteBtn, pressed && styles.btnPressed]}
+            onPress={handleDelete}
+            hitSlop={12}
+          >
+            <Trash2 size={20} color={theme.colors.error} />
+          </Pressable>
+        </View>
       </View>
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -370,7 +445,10 @@ export default function ProdutoDetalhe() {
         <View style={styles.actionRow}>
           <Pressable
             style={[styles.actionBtn, styles.actionEntrada]}
-            onPress={() => setModalType('entrada')}
+            onPress={() => {
+              setModalType('entrada');
+              setReasonCategory('');
+            }}
           >
             <Plus color={theme.colors.onPrimary} size={20} />
             <Text style={styles.actionTextEntrada}>Registar Entrada</Text>
@@ -378,7 +456,10 @@ export default function ProdutoDetalhe() {
 
           <Pressable
             style={[styles.actionBtn, styles.actionSaida]}
-            onPress={() => setModalType('saida')}
+            onPress={() => {
+              setModalType('saida');
+              setReasonCategory('');
+            }}
           >
             <Minus color={theme.colors.onPrimaryContainer} size={20} />
             <Text style={styles.actionTextSaida}>Registar Saída</Text>
@@ -483,7 +564,9 @@ export default function ProdutoDetalhe() {
             <View style={styles.modalOverlay}>
               <View style={styles.modalBox}>
                 <Text style={styles.modalTitle}>
-                  {modalType === 'entrada' ? 'Registar Entrada no Stock' : 'Registar Saída do Stock'}
+                  {modalType === 'entrada'
+                    ? 'Registar Entrada no Stock'
+                    : 'Registar Saída do Stock'}
                 </Text>
 
                 <Text style={styles.modalLabel}>Motivo</Text>
@@ -491,10 +574,23 @@ export default function ProdutoDetalhe() {
                   {reasons.map((r) => (
                     <Pressable
                       key={r.key}
-                      style={[styles.reasonChip, reasonCategory === r.key && styles.reasonChipActive]}
-                      onPress={() => setReasonCategory(r.key)}
+                      style={[
+                        styles.reasonChip,
+                        reasonCategory === r.key && styles.reasonChipActive,
+                      ]}
+                      onPress={() => {
+                        setReasonCategory(r.key);
+                        setAmount('');
+                        setTotalQuantityReceived('');
+                        setTotalPaid('');
+                      }}
                     >
-                      <Text style={[styles.reasonChipText, reasonCategory === r.key && styles.reasonChipTextActive]}>
+                      <Text
+                        style={[
+                          styles.reasonChipText,
+                          reasonCategory === r.key && styles.reasonChipTextActive,
+                        ]}
+                      >
                         {r.label}
                       </Text>
                     </Pressable>
@@ -503,128 +599,103 @@ export default function ProdutoDetalhe() {
 
                 {modalType === 'entrada' && reasonCategory === 'compra' && (
                   <>
-                    <View style={styles.costModeRow}>
-                      <Pressable
-                        style={[styles.costModeChip, costMode === 'por_unidade' && styles.costModeChipActive]}
-                        onPress={() => setCostMode('por_unidade')}
-                      >
-                        <Text style={[styles.costModeText, costMode === 'por_unidade' && styles.costModeTextActive]}>
-                          Sei o preço por {getUnitSuffix(product.unit, 1)}
-                        </Text>
-                      </Pressable>
-                      <Pressable
-                        style={[styles.costModeChip, costMode === 'total_lote' && styles.costModeChipActive]}
-                        onPress={() => setCostMode('total_lote')}
-                      >
-                        <Text style={[styles.costModeText, costMode === 'total_lote' && styles.costModeTextActive]}>
-                          Comprei em quantidade, sei o total
-                        </Text>
-                      </Pressable>
-                    </View>
+                    <Text style={styles.modalLabel}>
+                      Quantas {getUnitSuffix(product.unit, 2)} compraste no total?
+                    </Text>
 
-                    {costMode === 'por_unidade' ? (
+                    {!showHelper ? (
                       <>
-                        <Text style={styles.modalLabel}>Quantidade</Text>
-                        <View style={styles.inputWithMic}>
-                          <TextInput
-                            style={[styles.modalInput, styles.inputFlex]}
-                            keyboardType="numeric"
-                            placeholder="0"
-                            placeholderTextColor={theme.colors.outline}
-                            value={amount}
-                            onChangeText={setAmount}
-                          />
-                          <VoiceInputButton onResult={handleVoiceAmount(setAmount)} size={44} />
-                        </View>
-                        <Text style={styles.modalLabel}>Quanto pagaste por {getUnitSuffix(product.unit, 1)}? (opcional)</Text>
-                        <TextInput style={styles.modalInput} keyboardType="numeric" placeholder="0" placeholderTextColor={theme.colors.outline} value={unitCost} onChangeText={setUnitCost} />
-                      </>
-                    ) : (
-                      <>
-                        <Text style={styles.modalLabel}>Quantas {getUnitSuffix(product.unit, 2)} recebeste no total?</Text>
-
-                        {!showHelper ? (
-                          <>
-                            <TextInput
-                              style={styles.modalInput}
-                              keyboardType="numeric"
-                              placeholder="Ex: 72"
-                              placeholderTextColor={theme.colors.outline}
-                              value={totalQuantityReceived}
-                              onChangeText={setTotalQuantityReceived}
-                            />
-                            <Pressable style={styles.helperToggle} onPress={() => setShowHelper(true)}>
-                              <Calculator size={16} color={theme.colors.primary} />
-                              <Text style={styles.helperToggleText}>Não sei de cabeça, ajuda-me a somar</Text>
-                            </Pressable>
-                          </>
-                        ) : (
-                          <View style={styles.helperBox}>
-                            <Text style={styles.helperHint}>Ex: comprei 6 caixas, cada caixa tem 12 pacotes</Text>
-
-                            <View style={styles.helperRow}>
-                              <TextInput
-                                style={[styles.modalInput, styles.helperInput]}
-                                keyboardType="numeric"
-                                placeholder="Nº de embalagens"
-                                placeholderTextColor={theme.colors.outline}
-                                value={helperPackages}
-                                onChangeText={setHelperPackages}
-                                autoFocus
-                              />
-                              <Text style={styles.helperTimes}>×</Text>
-                              <TextInput
-                                style={[styles.modalInput, styles.helperInput]}
-                                keyboardType="numeric"
-                                placeholder={`${getUnitSuffix(product.unit, 2)} cada`}
-                                placeholderTextColor={theme.colors.outline}
-                                value={helperUnitsEach}
-                                onChangeText={setHelperUnitsEach}
-                              />
-                            </View>
-
-                            {Number(helperPackages) > 0 && Number(helperUnitsEach) > 0 ? (
-                              <View style={styles.helperResultRow}>
-                                <Text style={styles.helperResult}>
-                                  = {Number(helperPackages) * Number(helperUnitsEach)} {getUnitSuffix(product.unit, 2)}
-                                </Text>
-                                <Pressable
-                                  style={styles.helperConfirmBtn}
-                                  onPress={() => {
-                                    setTotalQuantityReceived(String(Number(helperPackages) * Number(helperUnitsEach)));
-                                    setShowHelper(false);
-                                  }}
-                                >
-                                  <Check size={14} color={theme.colors.onPrimary} />
-                                  <Text style={styles.helperConfirmText}>Usar este valor</Text>
-                                </Pressable>
-                              </View>
-                            ) : (
-                              <Pressable style={styles.helperCancel} onPress={() => setShowHelper(false)}>
-                                <Text style={styles.helperCancelText}>Voltar a escrever direto</Text>
-                              </Pressable>
-                            )}
-                          </View>
-                        )}
-
-                        <Text style={styles.modalLabel}>Quanto pagaste no total? (Kz)</Text>
                         <TextInput
                           style={styles.modalInput}
                           keyboardType="numeric"
-                          placeholder="Ex: 15000"
+                          placeholder="Ex: 72"
                           placeholderTextColor={theme.colors.outline}
-                          value={totalPaid}
-                          onChangeText={setTotalPaid}
+                          value={totalQuantityReceived}
+                          onChangeText={setTotalQuantityReceived}
                         />
-
-                        {calculatedUnitCost > 0 && (
-                          <View style={styles.resultHighlight}>
-                            <Text style={styles.modalHint}>
-                              Custo por {getUnitSuffix(product.unit, 1)}: {calculatedUnitCost.toLocaleString('pt-AO')} Kz
-                            </Text>
-                          </View>
-                        )}
+                        <Pressable style={styles.helperToggle} onPress={() => setShowHelper(true)}>
+                          <Calculator size={16} color={theme.colors.primary} />
+                          <Text style={styles.helperToggleText}>
+                            Não sei de cabeça, ajuda-me a somar
+                          </Text>
+                        </Pressable>
                       </>
+                    ) : (
+                      <View style={styles.helperBox}>
+                        <Text style={styles.helperHint}>
+                          Ex: comprei 6 caixas, cada caixa tem 12 pacotes
+                        </Text>
+
+                        <View style={styles.helperRow}>
+                          <TextInput
+                            style={[styles.modalInput, styles.helperInput]}
+                            keyboardType="numeric"
+                            placeholder="Nº de embalagens"
+                            placeholderTextColor={theme.colors.outline}
+                            value={helperPackages}
+                            onChangeText={setHelperPackages}
+                            autoFocus
+                          />
+                          <Text style={styles.helperTimes}>×</Text>
+                          <TextInput
+                            style={[styles.modalInput, styles.helperInput]}
+                            keyboardType="numeric"
+                            placeholder={`${getUnitSuffix(product.unit, 2)} cada`}
+                            placeholderTextColor={theme.colors.outline}
+                            value={helperUnitsEach}
+                            onChangeText={setHelperUnitsEach}
+                          />
+                        </View>
+
+                        {Number(helperPackages) > 0 && Number(helperUnitsEach) > 0 ? (
+                          <View style={styles.helperResultRow}>
+                            <Text style={styles.helperResult}>
+                              = {Number(helperPackages) * Number(helperUnitsEach)}{' '}
+                              {getUnitSuffix(product.unit, 2)}
+                            </Text>
+                            <Pressable
+                              style={styles.helperConfirmBtn}
+                              onPress={() => {
+                                setTotalQuantityReceived(
+                                  String(Number(helperPackages) * Number(helperUnitsEach))
+                                );
+                                setShowHelper(false);
+                              }}
+                            >
+                              <Check size={14} color={theme.colors.onPrimary} />
+                              <Text style={styles.helperConfirmText}>Usar este valor</Text>
+                            </Pressable>
+                          </View>
+                        ) : (
+                          <Pressable
+                            style={styles.helperCancel}
+                            onPress={() => setShowHelper(false)}
+                          >
+                            <Text style={styles.helperCancelText}>
+                              Voltar a escrever direto
+                            </Text>
+                          </Pressable>
+                        )}
+                      </View>
+                    )}
+
+                    <Text style={styles.modalLabel}>Quanto pagaste no total? (Kz)</Text>
+                    <TextInput
+                      style={styles.modalInput}
+                      keyboardType="numeric"
+                      placeholder="Ex: 15000"
+                      placeholderTextColor={theme.colors.outline}
+                      value={totalPaid}
+                      onChangeText={setTotalPaid}
+                    />
+
+                    {calculatedUnitCost > 0 && (
+                      <View style={styles.resultHighlight}>
+                        <Text style={styles.modalHint}>
+                          Custo por {getUnitSuffix(product.unit, 1)}:{' '}
+                          {calculatedUnitCost.toLocaleString('pt-AO')} Kz
+                        </Text>
+                      </View>
                     )}
                   </>
                 )}
@@ -641,7 +712,7 @@ export default function ProdutoDetalhe() {
                         value={amount}
                         onChangeText={setAmount}
                       />
-                      <VoiceInputButton onResult={handleVoiceAmount(setAmount)} size={44} />
+                      {/* <VoiceInputButton onResult={handleVoiceAmount(setAmount)} size={44} /> */}
                     </View>
                   </>
                 ) : null}
@@ -651,9 +722,9 @@ export default function ProdutoDetalhe() {
                     <Text style={styles.modalCancelText}>Cancelar</Text>
                   </Pressable>
                   <Pressable
-                    style={[styles.modalConfirm, !reasonCategory && styles.modalConfirmDisabled]}
+                    style={[styles.modalConfirm, isFormInvalid && styles.modalConfirmDisabled]}
                     onPress={confirmMovement}
-                    disabled={!reasonCategory}
+                    disabled={isFormInvalid}
                   >
                     <Text style={styles.modalConfirmText}>Confirmar</Text>
                   </Pressable>
@@ -693,15 +764,23 @@ export default function ProdutoDetalhe() {
                         keyExtractor={(item) => item.id}
                         style={{ maxHeight: 280 }}
                         renderItem={({ item }) => (
-                          <Pressable style={styles.pickerRow} onPress={() => handleLinkSupplier(item)}>
+                          <Pressable
+                            style={styles.pickerRow}
+                            onPress={() => handleLinkSupplier(item)}
+                          >
                             <Text style={styles.pickerRowText}>{item.name}</Text>
-                            {item.phone && <Text style={styles.pickerPhoneText}>{item.phone}</Text>}
+                            {item.phone && (
+                              <Text style={styles.pickerPhoneText}>{item.phone}</Text>
+                            )}
                           </Pressable>
                         )}
                       />
                     )}
 
-                    <Pressable style={styles.newSupplierBtn} onPress={() => setShowNewSupplierForm(true)}>
+                    <Pressable
+                      style={styles.newSupplierBtn}
+                      onPress={() => setShowNewSupplierForm(true)}
+                    >
                       <Plus size={18} color={theme.colors.primary} />
                       <Text style={styles.newSupplierBtnText}>Cadastrar novo fornecedor</Text>
                     </Pressable>
@@ -727,16 +806,27 @@ export default function ProdutoDetalhe() {
                       value={newSupplierPhone}
                       onChangeText={setNewSupplierPhone}
                     />
-                    {phoneError && <Text style={{ color: theme.colors.error }}>Verificar o número de telefone</Text>}
+                    {phoneError && (
+                      <Text style={{ color: theme.colors.error }}>
+                        Verificar o número de telefone
+                      </Text>
+                    )}
 
                     <View style={styles.modalActions}>
-                      <Pressable style={styles.modalCancel} onPress={() => setShowNewSupplierForm(false)}>
+                      <Pressable
+                        style={styles.modalCancel}
+                        onPress={() => setShowNewSupplierForm(false)}
+                      >
                         <Text style={styles.modalCancelText}>Voltar</Text>
                       </Pressable>
                       <Pressable
-                        style={[styles.modalConfirm, !newSupplierName.trim() && styles.modalConfirmDisabled]}
+                        style={[
+                          styles.modalConfirm,
+                          (!newSupplierName.trim() || creatingSupplier || phoneError) &&
+                            styles.modalConfirmDisabled,
+                        ]}
                         onPress={handleCreateAndLinkSupplier}
-                        disabled={!newSupplierName.trim() || creatingSupplier}
+                        disabled={!newSupplierName.trim() || creatingSupplier || phoneError}
                       >
                         <Text style={styles.modalConfirmText}>
                           {creatingSupplier ? 'A criar...' : 'Criar e Vincular'}
@@ -751,85 +841,96 @@ export default function ProdutoDetalhe() {
         </DismissKeyboardView>
       </Modal>
 
+      {/* Modal Comprovativo de Compra */}
       <Modal visible={showPurchaseReceiptPrompt} transparent animationType="fade">
-  <View style={styles.modalOverlay}>
-    <View style={styles.receiptModalBox}>
-      <Text style={styles.receiptTitle}>Comprovativo de Compra</Text>
+        <View style={styles.modalOverlay}>
+          <View style={styles.receiptModalBox}>
+            <Text style={styles.receiptTitle}>Comprovativo de Compra</Text>
 
-      <View style={styles.receiptCard}>
-        <Text style={styles.receiptSupplier}>{selectedSupplierForReceipt?.name ?? 'Fornecedor'}</Text>
-        <Text style={styles.receiptDate}>
-          {lastPurchase?.date.toLocaleDateString('pt-AO', { day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
-        </Text>
+            <View style={styles.receiptCard}>
+              <Text style={styles.receiptSupplier}>
+                {selectedSupplierForReceipt?.name ?? 'Fornecedor'}
+              </Text>
+              <Text style={styles.receiptDate}>
+                {lastPurchase?.date.toLocaleDateString('pt-AO', {
+                  day: '2-digit',
+                  month: 'long',
+                  year: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </Text>
 
-        <View style={styles.dashedDivider} />
+              <View style={styles.dashedDivider} />
 
-        <View style={styles.receiptRow}>
-          <Text style={styles.receiptLabel}>Produto</Text>
-          <Text style={styles.receiptValue}>{lastPurchase?.productName}</Text>
-        </View>
-        <View style={styles.receiptRow}>
-          <Text style={styles.receiptLabel}>Quantidade</Text>
-          <Text style={styles.receiptValue}>{lastPurchase?.quantity} {lastPurchase?.unit}</Text>
-        </View>
-        <View style={styles.receiptRow}>
-          <Text style={styles.receiptLabel}>Preço unitário</Text>
-          <Text style={styles.receiptValue}>{lastPurchase?.unitCost.toLocaleString('pt-AO')} Kz</Text>
-        </View>
+              <View style={styles.receiptRow}>
+                <Text style={styles.receiptLabel}>Produto</Text>
+                <Text style={styles.receiptValue}>{lastPurchase?.productName}</Text>
+              </View>
+              <View style={styles.receiptRow}>
+                <Text style={styles.receiptLabel}>Quantidade</Text>
+                <Text style={styles.receiptValue}>
+                  {lastPurchase?.quantity} {lastPurchase?.unit}
+                </Text>
+              </View>
+              <View style={styles.receiptRow}>
+                <Text style={styles.receiptLabel}>Preço unitário</Text>
+                <Text style={styles.receiptValue}>
+                  {lastPurchase?.unitCost.toLocaleString('pt-AO')} Kz
+                </Text>
+              </View>
 
-        <View style={styles.dashedDivider} />
+              <View style={styles.dashedDivider} />
 
-        <View style={styles.receiptTotalRow}>
-          <Text style={styles.receiptTotalLabel}>Total Pago</Text>
-          <Text style={styles.receiptTotalValue}>{lastPurchase?.total.toLocaleString('pt-AO')} Kz</Text>
-        </View>
-      </View>
+              <View style={styles.receiptTotalRow}>
+                <Text style={styles.receiptTotalLabel}>Total Pago</Text>
+                <Text style={styles.receiptTotalValue}>
+                  {lastPurchase?.total.toLocaleString('pt-AO')} Kz
+                </Text>
+              </View>
+            </View>
 
-      <View style={styles.receiptActions}>
-        <Pressable style={styles.receiptSecondaryBtn} onPress={() => { setShowPurchaseReceiptPrompt(false); setLastPurchase(null); }}>
-          <Text style={styles.receiptSecondaryText}>Fechar</Text>
-        </Pressable>
-        <Pressable style={styles.receiptPrimaryBtn} onPress={handleExportReceiptPDF} disabled={generatingReceipt}>
-          {generatingReceipt ? (
-            <ActivityIndicator size="small" color={theme.colors.onPrimary} />
-          ) : (
-            <>
-              <FileDown size={16} color={theme.colors.onPrimary} />
-              <Text style={styles.receiptPrimaryText}>Exportar PDF</Text>
-            </>
-          )}
-        </Pressable>
-      </View>
-    </View>
-  </View>
-</Modal>
-
-      <Modal visible={showSupplierSelectForReceipt} transparent animationType="fade">
-        <Pressable style={styles.pickerOverlay} onPress={() => setShowSupplierSelectForReceipt(false)}>
-          <Pressable style={styles.pickerBox} onPress={() => { }}>
-            <Text style={styles.pickerTitle}>Qual fornecedor?</Text>
-            <Text style={styles.modalSubtitle}>Para colocar no comprovativo de compra</Text>
-
-            {suppliers.map((s) => (
+            <View style={styles.receiptActions}>
               <Pressable
-                key={s.id}
-                style={styles.pickerRow}
+                style={styles.receiptSecondaryBtn}
                 onPress={() => {
-                  setSelectedSupplierForReceipt(s);
-                  setShowSupplierSelectForReceipt(false);
-                  setShowPurchaseReceiptPrompt(true);
+                  setShowPurchaseReceiptPrompt(false);
+                  setLastPurchase(null);
                 }}
               >
-                <Text style={styles.pickerRowText}>{s.name}</Text>
+                <Text style={styles.receiptSecondaryText}>Fechar</Text>
               </Pressable>
-            ))}
-
-            <Pressable style={styles.pickerClose} onPress={() => { setShowSupplierSelectForReceipt(false); setShowPurchaseReceiptPrompt(true); }}>
-              <Text style={styles.pickerCloseText}>Não sei / continuar sem indicar</Text>
-            </Pressable>
-          </Pressable>
-        </Pressable>
+              <Pressable
+                style={styles.receiptPrimaryBtn}
+                onPress={handleExportReceiptPDF}
+                disabled={generatingReceipt}
+              >
+                {generatingReceipt ? (
+                  <ActivityIndicator size="small" color={theme.colors.onPrimary} />
+                ) : (
+                  <>
+                    <FileDown size={18} color={theme.colors.onPrimary} />
+                    <Text style={styles.receiptPrimaryText}>Gerar PDF</Text>
+                  </>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </View>
       </Modal>
+
+      {/* Alerta Customizado AppAlertModal */}
+     
+      <AppAlertModal
+    visible={alertConfig.visible}
+    title={alertConfig.title}
+    message={alertConfig.message}
+    type={alertConfig.type}
+    confirmText={alertConfig.confirmText}
+    showCancel={alertConfig.showCancel}
+    onConfirm={alertConfig.onConfirm ?? (() => setAlertConfig((prev) => ({ ...prev, visible: false })))}
+    onCancel={alertConfig.onCancel ?? (() => setAlertConfig((prev) => ({ ...prev, visible: false })))}
+  />
     </View>
   );
 }
@@ -839,18 +940,12 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: theme.colors.background,
   },
-  centered: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: theme.colors.background,
-  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: theme.spacing.marginMobile,
-    paddingTop: 40,
+    paddingTop: theme.spacing.stackLg,
     paddingBottom: theme.spacing.stackMd,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.surfaceContainer,
@@ -863,23 +958,48 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  editBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: theme.rounded.full,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 8,
+  },
+  iconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: theme.rounded.full,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  deleteBtn: {
+    backgroundColor: theme.colors.errorContainer,
+  },
+  btnPressed: {
+    opacity: 0.8,
+  },
   headerTitle: {
     ...theme.typography.headlineMd,
     color: theme.colors.onBackground,
+    flex: 1,
+    textAlign: 'center',
+    marginHorizontal: 8,
   },
   content: {
     paddingHorizontal: theme.spacing.marginMobile,
     paddingTop: theme.spacing.stackLg,
     paddingBottom: 40,
+    gap: theme.spacing.stackLg,
   },
   stockCard: {
     backgroundColor: theme.colors.surfaceContainerLowest,
     borderRadius: theme.rounded.lg,
     padding: theme.spacing.stackLg,
-    alignItems: 'center',
     borderWidth: 1,
     borderColor: theme.colors.outlineVariant,
-    marginBottom: theme.spacing.stackLg,
+    alignItems: 'center',
   },
   stockLabel: {
     ...theme.typography.bodyMd,
@@ -892,50 +1012,50 @@ const styles = StyleSheet.create({
     marginVertical: 4,
   },
   unitText: {
-    fontSize: 22,
+    fontSize: 20,
+    color: theme.colors.onSurfaceVariant,
+    fontWeight: '400',
   },
   priceLabel: {
     ...theme.typography.labelBold,
     color: theme.colors.onBackground,
-    fontSize: 14,
+    marginTop: 4,
   },
   actionRow: {
     flexDirection: 'row',
-    gap: theme.spacing.gutter,
-    marginBottom: theme.spacing.stackLg,
+    gap: theme.spacing.stackMd,
   },
   actionBtn: {
     flex: 1,
-    height: 56, // Fat-Finger
-    borderRadius: theme.rounded.full,
+    height: 52,
+    borderRadius: theme.rounded.default,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: theme.spacing.stackSm,
+    gap: 8,
   },
   actionEntrada: {
     backgroundColor: theme.colors.primary,
   },
   actionSaida: {
-    backgroundColor: theme.colors.primaryContainer,
+    backgroundColor: theme.colors.surfaceContainerHigh,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
   },
   actionTextEntrada: {
-    ...theme.typography.mobileAction,
+    ...theme.typography.labelBold,
     color: theme.colors.onPrimary,
-    fontSize: 15,
   },
   actionTextSaida: {
-    ...theme.typography.mobileAction,
-    color: theme.colors.onPrimaryContainer,
-    fontSize: 15,
+    ...theme.typography.labelBold,
+    color: theme.colors.onBackground,
   },
   sectionCard: {
     backgroundColor: theme.colors.surfaceContainerLowest,
-    borderRadius: theme.rounded.default,
-    padding: theme.spacing.stackMd,
+    borderRadius: theme.rounded.lg,
+    padding: theme.spacing.stackLg,
     borderWidth: 1,
     borderColor: theme.colors.outlineVariant,
-    marginBottom: theme.spacing.stackLg,
   },
   sectionHeader: {
     flexDirection: 'row',
@@ -946,6 +1066,7 @@ const styles = StyleSheet.create({
   sectionTitle: {
     ...theme.typography.headlineMd,
     color: theme.colors.onBackground,
+    fontSize: 16,
   },
   addSupplierBtn: {
     flexDirection: 'row',
@@ -955,12 +1076,19 @@ const styles = StyleSheet.create({
   addSupplierText: {
     ...theme.typography.labelBold,
     color: theme.colors.primary,
+    fontSize: 13,
+  },
+  emptyText: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 13,
+    fontStyle: 'italic',
   },
   supplierRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: theme.spacing.stackSm,
+    paddingVertical: 10,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.surfaceContainer,
   },
@@ -983,20 +1111,20 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   unlinkBtn: {
-    padding: theme.spacing.stackSm,
+    padding: 6,
   },
   movRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: theme.spacing.stackSm,
+    paddingVertical: 10,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.surfaceContainer,
   },
   movLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing.stackMd,
+    gap: 12,
   },
   movIconCircle: {
     width: 36,
@@ -1006,7 +1134,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   movIconEntrada: {
-    backgroundColor: 'rgba(46, 125, 50, 0.15)',
+    backgroundColor: '#E8F5E9',
   },
   movIconSaida: {
     backgroundColor: theme.colors.errorContainer,
@@ -1014,12 +1142,13 @@ const styles = StyleSheet.create({
   movReason: {
     ...theme.typography.labelBold,
     color: theme.colors.onBackground,
-    textTransform: 'capitalize',
+    fontSize: 14,
   },
   movDate: {
     ...theme.typography.bodyMd,
     color: theme.colors.onSurfaceVariant,
-    fontSize: 12,
+    fontSize: 11,
+    marginTop: 2,
   },
   movQty: {
     ...theme.typography.headlineMd,
@@ -1031,78 +1160,28 @@ const styles = StyleSheet.create({
   movQtyOut: {
     color: theme.colors.error,
   },
-  emptyText: {
-    ...theme.typography.bodyMd,
-    color: theme.colors.onSurfaceVariant,
-    textAlign: 'center',
-    marginVertical: theme.spacing.stackSm,
-  },
-  pickerOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'flex-end',
-    paddingBottom: theme.spacing.touchTargetMin
-  },
-  pickerBox: {
-    backgroundColor: theme.colors.surfaceContainerLowest,
-    borderTopLeftRadius: theme.rounded.xl,
-    borderTopRightRadius: theme.rounded.xl,
-    padding: theme.spacing.marginMobile,
-    maxHeight: '70%',
-  },
-  pickerTitle: {
-    ...theme.typography.headlineMd,
-    color: theme.colors.onBackground,
-  },
-  pickerRow: {
-    paddingVertical: theme.spacing.stackMd,
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.surfaceContainer,
-  },
-  pickerRowText: {
-    ...theme.typography.bodyLg,
-    color: theme.colors.onBackground,
-  },
-  pickerPhoneText: {
-    ...theme.typography.bodyMd,
-    color: theme.colors.onSurfaceVariant,
-    fontSize: 12,
-  },
-  pickerClose: {
-    marginTop: theme.spacing.stackMd,
-    height: 48,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  pickerCloseText: {
-    ...theme.typography.labelBold,
-    color: theme.colors.error,
-  },
-  editBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.5)',
-    alignItems: 'center',
     justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: theme.spacing.marginMobile,
   },
   modalBox: {
+    width: '100%',
     backgroundColor: theme.colors.surfaceContainerLowest,
-    borderRadius: 20,
-    padding: 20,
-    width: '88%',
-    maxHeight: '80%',
+    borderRadius: theme.rounded.lg,
+    padding: theme.spacing.stackLg,
+    gap: theme.spacing.stackMd,
   },
   modalTitle: {
-    color: theme.colors.onSurface,
-    fontSize: 16,
-    fontWeight: '700',
-    marginBottom: 12,
+    ...theme.typography.headlineMd,
+    color: theme.colors.onBackground,
   },
   modalLabel: {
+    ...theme.typography.bodyMd,
     color: theme.colors.onSurfaceVariant,
     fontSize: 13,
-    marginTop: 2,
-    marginBottom: 6,
   },
   reasonRow: {
     flexDirection: 'row',
@@ -1110,125 +1189,298 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   reasonChip: {
-    backgroundColor: theme.colors.surfaceContainer,
-    borderRadius: 20,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    paddingHorizontal: 12,
     paddingVertical: 8,
-    paddingHorizontal: 14,
+    borderRadius: theme.rounded.full,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
   },
   reasonChipActive: {
     backgroundColor: theme.colors.primary,
+    borderColor: theme.colors.primary,
   },
   reasonChipText: {
-    color: theme.colors.onSurfaceVariant,
-    fontSize: 13,
-    fontWeight: '500',
+    ...theme.typography.bodyMd,
+    color: theme.colors.onBackground,
+    fontSize: 12,
   },
   reasonChipTextActive: {
     color: theme.colors.onPrimary,
     fontWeight: '700',
   },
   modalInput: {
-    backgroundColor: theme.colors.surfaceContainer,
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    fontSize: 16,
-    color: theme.colors.onSurface,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    borderRadius: theme.rounded.default,
+    paddingHorizontal: 14,
+    height: 48,
+    color: theme.colors.onBackground,
+    fontSize: 15,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
   },
-  modalHint: {
+  inputWithMic: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  inputFlex: {
+    flex: 1,
+  },
+  helperToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 4,
+  },
+  helperToggleText: {
+    ...theme.typography.labelBold,
     color: theme.colors.primary,
     fontSize: 12,
-    fontWeight: '600',
+  },
+  helperBox: {
+    backgroundColor: theme.colors.surfaceContainerLow,
+    padding: theme.spacing.stackMd,
+    borderRadius: theme.rounded.md,
+    gap: 8,
+  },
+  helperHint: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 11,
+  },
+  helperRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  helperInput: {
+    flex: 1,
+    backgroundColor: theme.colors.surfaceContainerLowest,
+  },
+  helperTimes: {
+    fontSize: 18,
+    color: theme.colors.onSurfaceVariant,
+  },
+  helperResultRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  helperResult: {
+    ...theme.typography.labelBold,
+    color: theme.colors.primary,
+    fontSize: 14,
+  },
+  helperConfirmBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: theme.colors.primary,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: theme.rounded.sm,
+  },
+  helperConfirmText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onPrimary,
+    fontSize: 11,
+  },
+  helperCancel: {
+    alignSelf: 'center',
+    paddingTop: 4,
+  },
+  helperCancelText: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 12,
+  },
+  resultHighlight: {
+    backgroundColor: theme.colors.surfaceContainerLow,
+    padding: 10,
+    borderRadius: theme.rounded.sm,
+  },
+  modalHint: {
+    ...theme.typography.labelBold,
+    color: theme.colors.primary,
+    fontSize: 12,
   },
   modalActions: {
     flexDirection: 'row',
-    gap: 10,
-    marginTop: 20,
+    justifyContent: 'flex-end',
+    gap: theme.spacing.stackMd,
+    marginTop: theme.spacing.stackSm,
   },
   modalCancel: {
-    flex: 1,
-    backgroundColor: theme.colors.surfaceContainer,
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 16,
   },
   modalCancelText: {
+    ...theme.typography.labelBold,
     color: theme.colors.onSurfaceVariant,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  modalSubtitle: {
-    color: theme.colors.onSurfaceVariant,
-    fontSize: 13,
-    marginBottom: 16,
   },
   modalConfirm: {
-    flex: 1,
     backgroundColor: theme.colors.primary,
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 20,
+    borderRadius: theme.rounded.default,
   },
   modalConfirmDisabled: {
-    backgroundColor: theme.colors.surfaceContainer,
+    opacity: 0.5,
   },
   modalConfirmText: {
+    ...theme.typography.labelBold,
     color: theme.colors.onPrimary,
-    fontSize: 14,
-    fontWeight: '600',
   },
-  pickerHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', },
-  pickerEmpty: { paddingVertical: 6, alignItems: 'center' },
+  pickerOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+  },
+  pickerBox: {
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    borderTopLeftRadius: theme.rounded.lg,
+    borderTopRightRadius: theme.rounded.lg,
+    padding: theme.spacing.stackLg,
+    gap: theme.spacing.stackMd,
+  },
+  pickerHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  pickerTitle: {
+    ...theme.typography.headlineMd,
+    color: theme.colors.onBackground,
+  },
+  pickerEmpty: {
+    paddingVertical: 20,
+    alignItems: 'center',
+  },
+  pickerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.surfaceContainer,
+  },
+  pickerRowText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onBackground,
+  },
+  pickerPhoneText: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 12,
+  },
   newSupplierBtn: {
     flexDirection: 'row',
-    gap: 8,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 14,
-    marginTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.outlineVariant,
+    gap: 8,
+    paddingVertical: 12,
   },
-  newSupplierBtnText: { color: theme.colors.primary, fontSize: 14, fontWeight: '600' },
-  newSupplierForm: { gap: 4 },
-  costModeRow: { flexDirection: 'row', gap: 8, marginTop: 8, marginBottom: 4 },
-  costModeChip: { flex: 1, backgroundColor: theme.colors.surfaceContainer, borderRadius: 10, paddingVertical: 10, alignItems: 'center' },
-  costModeChipActive: { backgroundColor: theme.colors.primary },
-  costModeText: { color: theme.colors.onSurfaceVariant, fontSize: 12, fontWeight: '600', textAlign: 'center' },
-  costModeTextActive: { color: theme.colors.onPrimary },
-  helperToggle: { flexDirection: 'row', gap: 6, alignItems: 'center', paddingVertical: 10 },
-  helperToggleText: { color: theme.colors.primary, fontSize: 13, fontWeight: '600' },
-  helperBox: { backgroundColor: theme.colors.surfaceContainer, borderRadius: 12, padding: 12, marginBottom: 8 },
-  helperHint: { color: theme.colors.onSurfaceVariant, fontSize: 12, marginBottom: 8 },
-  helperRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  helperInput: { flex: 1, paddingVertical: 10 },
-  helperTimes: { color: theme.colors.onSurfaceVariant, fontSize: 16 },
-  helperResult: { color: theme.colors.primary, fontSize: 13, fontWeight: '700', marginTop: 8 },
-  helperResultRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 },
-  helperConfirmBtn: { flexDirection: 'row', gap: 4, alignItems: 'center', backgroundColor: theme.colors.primary, borderRadius: 8, paddingVertical: 6, paddingHorizontal: 10 },
-  helperConfirmText: { color: theme.colors.onPrimary, fontSize: 12, fontWeight: '600' },
-  helperCancel: { paddingVertical: 8, alignItems: 'center', marginTop: 4 },
-  helperCancelText: { color: theme.colors.onSurfaceVariant, fontSize: 12 },
-  resultHighlight: { backgroundColor: theme.colors.surfaceContainer, borderRadius: 10, padding: 10, marginTop: 4 },
-  inputWithMic: { flexDirection: 'row', gap: 10, alignItems: 'center' },
-  inputFlex: { flex: 1 },
-  previewBtn: { flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.surfaceContainer, borderRadius: 12, paddingVertical: 12, marginVertical: 10 },
-  previewBtnText: { color: theme.colors.primary, fontSize: 14, fontWeight: '600' },
-  receiptModalBox: { backgroundColor: theme.colors.surfaceContainerLowest, borderRadius: 20, padding: 20, width: '90%', maxHeight: '80%' },
-receiptTitle: { color: theme.colors.onSurface, fontSize: 16, fontWeight: '700', marginBottom: 12, textAlign: 'center' },
-receiptCard: { backgroundColor: theme.colors.surfaceContainerLow, borderRadius: 16, padding: 16 },
-receiptSupplier: { color: theme.colors.onSurface, fontSize: 15, fontWeight: '600' },
-receiptDate: { color: theme.colors.onSurfaceVariant, fontSize: 12, marginTop: 2 },
-dashedDivider: { borderTopWidth: 1, borderColor: theme.colors.outlineVariant, borderStyle: 'dashed', marginVertical: 12 },
-receiptRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
-receiptLabel: { color: theme.colors.onSurfaceVariant, fontSize: 13 },
-receiptValue: { color: theme.colors.onSurface, fontSize: 13, fontWeight: '500' },
-receiptTotalRow: { flexDirection: 'row', justifyContent: 'space-between' },
-receiptTotalLabel: { color: theme.colors.onSurfaceVariant, fontSize: 14 },
-receiptTotalValue: { color: theme.colors.primary, fontSize: 18, fontWeight: '700' },
-receiptActions: { flexDirection: 'row', gap: 10, marginTop: 16 },
-receiptSecondaryBtn: { flex: 1, backgroundColor: theme.colors.surfaceContainer, borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
-receiptSecondaryText: { color: theme.colors.onSurfaceVariant, fontSize: 14, fontWeight: '600' },
-receiptPrimaryBtn: { flex: 1, flexDirection: 'row', gap: 6, backgroundColor: theme.colors.primary, borderRadius: 12, paddingVertical: 14, alignItems: 'center', justifyContent: 'center' },
-receiptPrimaryText: { color: theme.colors.onPrimary, fontSize: 14, fontWeight: '600' },
+  newSupplierBtnText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.primary,
+  },
+  newSupplierForm: {
+    gap: theme.spacing.stackSm,
+  },
+  receiptModalBox: {
+    width: '100%',
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    borderRadius: theme.rounded.lg,
+    padding: theme.spacing.stackLg,
+    gap: theme.spacing.stackMd,
+  },
+  receiptTitle: {
+    ...theme.typography.headlineMd,
+    color: theme.colors.onBackground,
+    textAlign: 'center',
+  },
+  receiptCard: {
+    backgroundColor: theme.colors.surfaceContainerLow,
+    borderRadius: theme.rounded.md,
+    padding: theme.spacing.stackMd,
+    gap: 4,
+  },
+  receiptSupplier: {
+    ...theme.typography.headlineMd,
+    color: theme.colors.primary,
+    fontSize: 16,
+  },
+  receiptDate: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 11,
+  },
+  dashedDivider: {
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.outlineVariant,
+    borderStyle: 'dashed',
+    marginVertical: 8,
+  },
+  receiptRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  receiptLabel: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 12,
+  },
+  receiptValue: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onBackground,
+    fontSize: 12,
+  },
+  receiptTotalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  receiptTotalLabel: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onBackground,
+    fontSize: 14,
+  },
+  receiptTotalValue: {
+    ...theme.typography.headlineMd,
+    color: theme.colors.primary,
+    fontSize: 18,
+  },
+  receiptActions: {
+    flexDirection: 'row',
+    gap: theme.spacing.stackMd,
+    marginTop: theme.spacing.stackSm,
+  },
+  receiptSecondaryBtn: {
+    flex: 1,
+    height: 48,
+    borderRadius: theme.rounded.default,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  receiptSecondaryText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onBackground,
+  },
+  receiptPrimaryBtn: {
+    flex: 1,
+    height: 48,
+    borderRadius: theme.rounded.default,
+    backgroundColor: theme.colors.primary,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 8,
+  },
+  receiptPrimaryText: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onPrimary,
+  },
 });

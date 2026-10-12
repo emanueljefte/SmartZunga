@@ -1,7 +1,12 @@
-import { theme } from '@/src/constants/theme';
+import theme from '@/src/constants/theme';
 import { waitForDatabase } from '@/src/db/client';
 import { checkAndNotifyStaleDebts } from '@/src/repositories/notifications.repository';
-import { consumeTrustedSystemTransition, isLockEnabled, markBackgrounded, shouldRequireLockAfterForeground } from '@/src/services/security.service';
+import {
+  consumeTrustedSystemTransition,
+  isLockEnabled,
+  markBackgrounded,
+  shouldRequireLockAfterForeground,
+} from '@/src/services/security.service';
 import { tryAutoBackup } from '@/src/sync/auto-backup';
 import * as Notifications from 'expo-notifications';
 import { router, SplashScreen, Stack } from 'expo-router';
@@ -17,34 +22,46 @@ export default function RootLayout() {
   const appState = useRef(AppState.currentState);
 
   useEffect(() => {
-    // esconde só depois do primeiro layout real estar montado
-    SplashScreen.hideAsync();
+    // Esconde o splash nativo assim que a árvore de UI primária for montada
+    SplashScreen.hideAsync().catch(() => {});
   }, []);
 
+  // Gestão unificada do ciclo de vida da app (PIN + Auto-Backup)
   useEffect(() => {
+    // Executa backup ao iniciar a app
+    waitForDatabase().then(tryAutoBackup);
+
     const subscription = AppState.addEventListener('change', async (nextState: AppStateStatus) => {
       if (nextState.match(/background|inactive/)) {
-      markBackgrounded(); // regista o momento em que saiu
-    }
+        markBackgrounded(); // Regista o momento em que saiu
+      }
+
       if (appState.current.match(/background|inactive/) && nextState === 'active') {
+        // Trata o Auto-Backup em foreground
+        waitForDatabase().then(tryAutoBackup);
+
+        // Trata a verificação de PIN/Lockscreen
         if (consumeTrustedSystemTransition()) {
-          // Voltou da câmera/galeria — não pede PIN, sem "consumir" o resto do fluxo
+          // Voltou da câmara/galeria — não pede PIN, sem consumir o resto do fluxo
           appState.current = nextState;
           return;
         }
+
         const locked = await isLockEnabled();
-        const needsLock = shouldRequireLockAfterForeground(); // só pede se passou o tempo de tolerância
+        const needsLock = shouldRequireLockAfterForeground(); // Só pede se passou o tempo de tolerância
 
         if (locked && needsLock) {
           router.replace('/lock');
         }
       }
+
       appState.current = nextState;
     });
 
     return () => subscription.remove();
   }, []);
 
+  // Listener de Notificações
   useEffect(() => {
     const subscription = Notifications.addNotificationReceivedListener(async (notification) => {
       if (notification.request.content.data?.type === 'debt_check_trigger') {
@@ -55,20 +72,16 @@ export default function RootLayout() {
     return () => subscription.remove();
   }, []);
 
-  useEffect(() => {
-    waitForDatabase().then(tryAutoBackup);
-
-    const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') waitForDatabase().then(tryAutoBackup);
-    });
-
-    return () => subscription.remove();
-  }, []);
   return (
     <SafeAreaProvider>
       <GestureHandlerRootView style={{ flex: 1 }}>
-        <StatusBar style='dark' />
-        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.colors.background } }}>
+        <StatusBar style="dark" />
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            contentStyle: { backgroundColor: theme.colors.background },
+          }}
+        >
           <Stack.Screen name="index" />
           <Stack.Screen name="onboarding" />
           <Stack.Screen name="lock" />

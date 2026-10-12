@@ -1,9 +1,9 @@
-import { supabase } from '@/src/services/supabase.client';
 import { db } from '@/src/db/client';
 import { syncQueue } from '@/src/db/schema';
-import { eq, asc } from 'drizzle-orm';
 import { markSynced } from '@/src/services/auth.service';
+import { supabase } from '@/src/services/supabase.client';
 import NetInfo from '@react-native-community/netinfo';
+import { asc, eq } from 'drizzle-orm';
 
 // Mapa entre nome de tabela local e nome de tabela remota — hoje são
 // iguais, mas manter explícito evita acoplamento acidental se um dia
@@ -27,9 +27,7 @@ const TABLE_MAP: Record<string, string> = {
 
 export type SyncResult = { success: boolean; pushed: number; failed: number; error?: string };
 
-// PUSH: percorre a fila pendente, uma entrada de cada vez, na ordem em
-// que foram criadas — importante para inserts anteriores a updates do
-// mesmo registo não chegarem trocados.
+
 export async function pushPendingChanges(): Promise<SyncResult> {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session) return { success: false, pushed: 0, failed: 0, error: 'Sem sessão ativa.' };
@@ -45,6 +43,7 @@ export async function pushPendingChanges(): Promise<SyncResult> {
 
   for (const entry of pending) {
   const remoteTable = TABLE_MAP[entry.entityTable];
+console.log('entityTable recebido:', JSON.stringify(entry.entityTable));
   if (!remoteTable) {
     await db.update(syncQueue).set({ status: 'synced' }).where(eq(syncQueue.id, entry.id));
     continue;
@@ -91,8 +90,6 @@ export async function pullAllData(): Promise<{ success: boolean; error?: string 
       if (!data || data.length === 0) continue;
 
       // Inserção local em lote — usa o schema Drizzle correspondente.
-      // (implementação de detalhe por tabela fica no passo seguinte,
-      // depende de importar cada tabela do schema local)
       console.log(`Restaurados ${data.length} registos de ${localTable}`);
     }
     await markSynced();

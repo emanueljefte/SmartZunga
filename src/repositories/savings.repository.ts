@@ -108,14 +108,16 @@ export class SavingsRepository {
   async autoDeductFromProfit(profitAmount: number, sourceLabel: string) {
     const settings = await this.getSettings();
     if (!settings.enabled || settings.percentage <= 0 || profitAmount <= 0) return;
-    if (!shouldDeductSavings(settings.enabled, settings.percentage, profitAmount)) return; // Teste
+    if (!shouldDeductSavings(settings.enabled, settings.percentage, profitAmount)) return;
 
-    const deduction = profitAmount * (settings.percentage / 100);
+    const goal = await this.getGoal();
+    if (goal.targetAmount) {
+      const currentBalance = await this.getBalance();
+      if (currentBalance >= goal.targetAmount) return; 
+    }
+
+    const deduction = calculateDeductionAmount(settings.percentage, profitAmount);
     await this.deposit(deduction, `${settings.percentage}% do lucro de ${sourceLabel}`, true);
-
-    // Teste
-    const deductionTest = calculateDeductionAmount(settings.percentage, profitAmount);
-  await this.deposit(deductionTest, `${settings.percentage}% do lucro de ${sourceLabel}`, true);
   }
 
 }

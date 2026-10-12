@@ -227,8 +227,6 @@ export class InvoiceRepository {
       .groupBy(invoices.customerId);
   }
 
-  // repositories/invoice.repository.ts (adicionar)
-
   // Devolução parcial ou total: repõe stock e reduz o valor pago/total
   // da fatura original, mantendo o histórico rastreável.
   async processReturn(invoiceId: string, itemId: string, quantityReturned: number, refundAmount: number) {
@@ -246,14 +244,38 @@ export class InvoiceRepository {
       });
 
       if (refundAmount > 0) {
-      const [invoice] = await tx.select().from(invoices).where(eq(invoices.id, invoiceId));
-      const newTotal = invoice.total - refundAmount;
-      const newPaidAmount = Math.max(0, invoice.paidAmount - refundAmount);
-      await tx.update(invoices).set({ total: newTotal, paidAmount: newPaidAmount }).where(eq(invoices.id, invoiceId));
-    }
+        const [invoice] = await tx.select().from(invoices).where(eq(invoices.id, invoiceId));
+        const newTotal = invoice.total - refundAmount;
+        const newPaidAmount = Math.max(0, invoice.paidAmount - refundAmount);
+        await tx.update(invoices).set({ total: newTotal, paidAmount: newPaidAmount }).where(eq(invoices.id, invoiceId));
+      }
 
     });
   }
+
+  async cancelInvoice(invoiceId: string, reason: string) {
+    return this.db.transaction(async (tx) => {
+      const items = await tx.select().from(invoiceItems).where(eq(invoiceItems.invoiceId, invoiceId))
+
+      for (const item of items) {
+        await this.inventory.addMovement({
+          productId: item.productId,
+          type: 'entrada',
+          quantity: item.quantity,
+          reasonCategory: 'ajuste',
+          reason: `Anulação - Fatura #${invoiceId}: ${reason}`,
+          relatedInvoiceId: invoiceId
+        })
+      }
+
+      await tx.update(invoices).set({ status: 'anulada' }).where(eq(invoices.id, invoiceId))
+    })
+  }
+
+  async findAllActive(limit: number, offset: number) {
+    return this.db.select({ id: invoices.id, number: invoices.number, total: invoices.total, createdAt: invoices.createdAt, paymentStatus: invoices.paymentStatus, status: invoices.status, customerName: customers.name }).from(invoices).leftJoin(customers, eq(customers.id, invoices.customerId)).where(eq(invoices.status, 'emitida')).orderBy(desc(invoices.number)).limit(limit).offset(offset)
+  }
+
 }
 
 

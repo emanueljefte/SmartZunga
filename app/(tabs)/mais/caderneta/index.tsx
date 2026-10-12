@@ -36,7 +36,7 @@ type Debt = {
   invoiceCount: number;
   lastPurchaseDate?: Date | string;
   isOverdue?: boolean;
-  oldestDebtDate: Date;
+  oldestDebtDate: Date | string;
 };
 
 type SortOption = 'valor' | 'antiguidade' | 'nome';
@@ -47,46 +47,69 @@ const SORT_LABELS: Record<SortOption, string> = {
   nome: 'Nome (A-Z)',
 };
 
+// Helper isolado fora do componente
+const getInitials = (name: string) => {
+  const parts = name.trim().split(' ');
+  if (parts.length >= 2 && parts[0][0] && parts[1][0]) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return name.slice(0, 2).toUpperCase();
+};
+
 export default function Caderneta() {
   const [debts, setDebts] = useState<Debt[]>([]);
   const [loading, setLoading] = useState(true);
   const [sortBy, setSortBy] = useState<SortOption>('valor');
   const [showSortMenu, setShowSortMenu] = useState(false);
 
-
   useFocusEffect(
     useCallback(() => {
+      let isMounted = true;
       setLoading(true);
-      invoiceRepo.getDebtsByCustomer().then((data) => {
-        setDebts(data as Debt[]);
-        setLoading(false);
-      });
+
+      invoiceRepo
+        .getDebtsByCustomer()
+        .then((data) => {
+          if (isMounted) {
+            setDebts(data as Debt[]);
+          }
+        })
+        .catch((err) => {
+          console.error('Erro ao carregar dívidas:', err);
+        })
+        .finally(() => {
+          if (isMounted) setLoading(false);
+        });
+
+      return () => {
+        isMounted = false;
+      };
     }, [])
   );
 
   const sortedDebts = [...debts].sort((a, b) => {
     if (sortBy === 'valor') return b.totalOwed - a.totalOwed;
-    if (sortBy === 'antiguidade') return a.oldestDebtDate.getTime() - b.oldestDebtDate.getTime();
+    if (sortBy === 'antiguidade') {
+      const timeA = new Date(a.oldestDebtDate).getTime();
+      const timeB = new Date(b.oldestDebtDate).getTime();
+      return timeA - timeB;
+    }
     return a.customerName.localeCompare(b.customerName);
   });
 
   const totalGeral = debts.reduce((sum, d) => sum + d.totalOwed, 0);
   const totalVencidos = debts.filter((d) => d.isOverdue).length;
 
-  // Helper para gerar iniciais do nome do cliente
-  const getInitials = (name: string) => {
-    const parts = name.trim().split(' ');
-    if (parts.length >= 2) {
-      return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-    }
-    return name.slice(0, 2).toUpperCase();
-  };
-
   if (loading) {
     return (
       <View style={styles.container}>
         <ScreenHeader title="Caderneta" />
-        <Skeleton width="100%" height={90} borderRadius={16} style={{ marginHorizontal: 20, marginBottom: 20 }} />
+        <Skeleton
+          width="100%"
+          height={90}
+          borderRadius={16}
+          style={{ marginHorizontal: 20, marginBottom: 20 }}
+        />
         <SkeletonList count={5} />
       </View>
     );
@@ -96,7 +119,11 @@ export default function Caderneta() {
     <View style={styles.container}>
       {/* 1. Header do Ecrã com Título e Botão Filtrar */}
       <View style={styles.header}>
-        <Pressable style={styles.backBtn} onPress={() => router.back()} hitSlop={12}>
+        <Pressable
+          style={({ pressed }) => [styles.backBtn, pressed && { opacity: 0.8 }]}
+          onPress={() => router.back()}
+          hitSlop={12}
+        >
           <ArrowLeft size={22} color={theme.colors.onBackground} />
         </Pressable>
         <View>
@@ -104,7 +131,10 @@ export default function Caderneta() {
           <Text style={styles.headerSubtitle}>Dívidas pendentes</Text>
         </View>
 
-        <Pressable style={styles.filterBtn} onPress={() => setShowSortMenu(true)}>
+        <Pressable
+          style={({ pressed }) => [styles.filterBtn, pressed && { opacity: 0.8 }]}
+          onPress={() => setShowSortMenu(true)}
+        >
           <Filter size={16} color={theme.colors.onBackground} />
           <Text style={styles.filterBtnText}>{SORT_LABELS[sortBy]}</Text>
         </Pressable>
@@ -117,35 +147,37 @@ export default function Caderneta() {
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
         ListHeaderComponent={
-          <>
-            {/* 2. Card de Resumo do Fiado */}
-            <View style={styles.summaryCard}>
-              <View style={styles.summaryHeaderRow}>
-                <Wallet size={18} color={theme.colors.primary} />
-                <Text style={styles.summaryLabel}>Total a Receber</Text>
+          <View style={styles.summaryCard}>
+            <View style={styles.summaryHeaderRow}>
+              <Wallet size={18} color={theme.colors.primary} />
+              <Text style={styles.summaryLabel}>Total a Receber</Text>
+            </View>
+
+            <Text style={styles.summaryValue}>
+              Kz {totalGeral.toLocaleString('pt-AO')}
+            </Text>
+
+            <View style={styles.summaryDivider} />
+
+            <View style={styles.summaryStatsRow}>
+              <View style={styles.statBox}>
+                <Text style={styles.statLabel}>Clientes em Dívida</Text>
+                <Text style={styles.statValue}>{debts.length}</Text>
               </View>
 
-              <Text style={styles.summaryValue}>
-                Kz {totalGeral.toLocaleString('pt-AO')}
-              </Text>
-
-              <View style={styles.summaryDivider} />
-
-              <View style={styles.summaryStatsRow}>
-                <View style={styles.statBox}>
-                  <Text style={styles.statLabel}>Clientes em Dívida</Text>
-                  <Text style={styles.statValue}>{debts.length}</Text>
-                </View>
-
-                <View style={styles.statBox}>
-                  <Text style={styles.statLabel}>Vencidos (&gt;30 dias)</Text>
-                  <Text style={[styles.statValue, totalVencidos > 0 && styles.statValueDanger]}>
-                    {totalVencidos}
-                  </Text>
-                </View>
+              <View style={styles.statBox}>
+                <Text style={styles.statLabel}>Vencidos (&gt;30 dias)</Text>
+                <Text
+                  style={[
+                    styles.statValue,
+                    totalVencidos > 0 && styles.statValueDanger,
+                  ]}
+                >
+                  {totalVencidos}
+                </Text>
               </View>
             </View>
-          </>
+          </View>
         }
         ListEmptyComponent={
           <View style={styles.empty}>
@@ -163,7 +195,11 @@ export default function Caderneta() {
 
           return (
             <Pressable
-              style={[styles.debtCard, isOverdue && styles.debtCardOverdue]}
+              style={({ pressed }) => [
+                styles.debtCard,
+                isOverdue && styles.debtCardOverdue,
+                pressed && { opacity: 0.92 },
+              ]}
               onPress={() => router.push(`/(tabs)/mais/caderneta/${item.customerId}`)}
             >
               {/* Cabeçalho do Cartão com Avatar e Status */}
@@ -193,14 +229,19 @@ export default function Caderneta() {
                       ) : (
                         <Clock size={12} color={theme.colors.onSurfaceVariant} />
                       )}
-                      <Text style={[styles.lastPurchaseText, isOverdue && styles.lastPurchaseTextOverdue]}>
+                      <Text
+                        style={[
+                          styles.lastPurchaseText,
+                          isOverdue && styles.lastPurchaseTextOverdue,
+                        ]}
+                      >
                         Última:{' '}
                         {item.lastPurchaseDate
                           ? new Date(item.lastPurchaseDate).toLocaleDateString('pt-AO', {
-                            day: '2-digit',
-                            month: 'short',
-                            year: 'numeric',
-                          })
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                            })
                           : 'Sem data'}
                       </Text>
                     </View>
@@ -218,8 +259,13 @@ export default function Caderneta() {
                 </View>
 
                 <Pressable
-                  style={styles.payBtn}
-                  onPress={() => router.push(`/(tabs)/mais/caderneta/${item.customerId}?action=pay`)}
+                  style={({ pressed }) => [
+                    styles.payBtn,
+                    pressed && { opacity: 0.85 },
+                  ]}
+                  onPress={() =>
+                    router.push(`/(tabs)/mais/caderneta/${item.customerId}?action=pay`)
+                  }
                 >
                   <Text style={styles.payBtnText}>Registar Pagamento</Text>
                 </Pressable>
@@ -228,15 +274,20 @@ export default function Caderneta() {
           );
         }}
       />
+
+      {/* Modal de Ordenação */}
       <Modal visible={showSortMenu} transparent animationType="fade">
         <Pressable style={styles.modalOverlay} onPress={() => setShowSortMenu(false)}>
-          <Pressable style={styles.sortMenuBox} onPress={() => { }}>
+          <Pressable style={styles.sortMenuBox} onPress={(e) => e.stopPropagation()}>
             <Text style={styles.sortMenuTitle}>Ordenar por</Text>
             {(Object.keys(SORT_LABELS) as SortOption[]).map((option) => (
               <Pressable
                 key={option}
                 style={styles.sortOption}
-                onPress={() => { setSortBy(option); setShowSortMenu(false); }}
+                onPress={() => {
+                  setSortBy(option);
+                  setShowSortMenu(false);
+                }}
               >
                 <Text style={styles.sortOptionText}>{SORT_LABELS[option]}</Text>
                 {sortBy === option && <Check size={18} color={theme.colors.primary} />}
@@ -252,12 +303,6 @@ export default function Caderneta() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: theme.colors.background,
-  },
-  centered: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
     backgroundColor: theme.colors.background,
   },
   header: {
@@ -490,8 +535,20 @@ const styles = StyleSheet.create({
     width: '75%',
     alignSelf: 'center',
   },
-  sortMenuTitle: { color: theme.colors.onSurfaceVariant, fontSize: 12, fontWeight: '600', textTransform: 'uppercase', padding: 12 },
-  sortOption: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 14, paddingHorizontal: 12 },
+  sortMenuTitle: {
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 12,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    padding: 12,
+  },
+  sortOption: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 14,
+    paddingHorizontal: 12,
+  },
   sortOptionText: { color: theme.colors.onSurface, fontSize: 15 },
   modalOverlay: {
     flex: 1,

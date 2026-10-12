@@ -14,7 +14,7 @@ import {
   Plus,
   User,
   Users,
-  X
+  X,
 } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import {
@@ -29,12 +29,15 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const kixikilaRepo = new KixikilaRepository(db);
 
 type MemberDraft = { name: string; isMe: boolean };
 
 export default function NovaKixikila() {
+  const insets = useSafeAreaInsets();
+
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
   const [frequency, setFrequency] = useState<'semanal' | 'mensal'>('mensal');
@@ -58,6 +61,7 @@ export default function NovaKixikila() {
       }
     });
   }, []);
+
   function addMember() {
     setMembers((prev) => [...prev, { name: '', isMe: false }]);
   }
@@ -110,9 +114,13 @@ export default function NovaKixikila() {
         style={styles.container}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        {/* 1. Header do Ecrã */}
-        <View style={styles.header}>
-          <Pressable style={styles.backBtn} onPress={() => router.back()} hitSlop={12}>
+        {/* 1. Header do Ecrã com Safe Area Inset Superior */}
+        <View style={[styles.header, { paddingTop: Math.max(insets.top, 16) }]}>
+          <Pressable
+            style={({ pressed }) => [styles.backBtn, pressed && styles.btnPressed]}
+            onPress={() => router.back()}
+            hitSlop={12}
+          >
             <ArrowLeft size={22} color={theme.colors.onBackground} />
           </Pressable>
           <Text style={styles.headerTitle}>Nova Kixikila</Text>
@@ -120,7 +128,10 @@ export default function NovaKixikila() {
         </View>
 
         <ScrollView
-          contentContainerStyle={styles.content}
+          contentContainerStyle={[
+            styles.content,
+            { paddingBottom: Math.max(insets.bottom, 20) + 40 },
+          ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
@@ -172,9 +183,10 @@ export default function NovaKixikila() {
               <Text style={styles.label}>Frequência das contribuições</Text>
               <View style={styles.freqRow}>
                 <Pressable
-                  style={[
+                  style={({ pressed }) => [
                     styles.freqChip,
                     frequency === 'semanal' && styles.freqChipActive,
+                    pressed && styles.btnPressedOpacity,
                   ]}
                   onPress={() => setFrequency('semanal')}
                 >
@@ -197,9 +209,10 @@ export default function NovaKixikila() {
                 </Pressable>
 
                 <Pressable
-                  style={[
+                  style={({ pressed }) => [
                     styles.freqChip,
                     frequency === 'mensal' && styles.freqChipActive,
+                    pressed && styles.btnPressedOpacity,
                   ]}
                   onPress={() => setFrequency('mensal')}
                 >
@@ -238,7 +251,6 @@ export default function NovaKixikila() {
             </Text>
 
             <View style={styles.membersList}>
-
               {members.map((member, index) => (
                 <View key={index} style={styles.memberCard}>
                   <View style={styles.orderControls}>
@@ -246,9 +258,15 @@ export default function NovaKixikila() {
                       onPress={() => moveMember(index, 'up')}
                       disabled={index === 0}
                       hitSlop={8}
-                      style={styles.orderArrow}
+                      style={({ pressed }) => [
+                        styles.orderArrow,
+                        pressed && index !== 0 && styles.btnPressedOpacity,
+                      ]}
                     >
-                      <ChevronUp size={16} color={index === 0 ? theme.colors.outline : theme.colors.primary} />
+                      <ChevronUp
+                        size={16}
+                        color={index === 0 ? theme.colors.outline : theme.colors.primary}
+                      />
                     </Pressable>
                     <View style={styles.orderBadge}>
                       <Text style={styles.orderBadgeText}>{index + 1}º</Text>
@@ -257,9 +275,19 @@ export default function NovaKixikila() {
                       onPress={() => moveMember(index, 'down')}
                       disabled={index === members.length - 1}
                       hitSlop={8}
-                      style={styles.orderArrow}
+                      style={({ pressed }) => [
+                        styles.orderArrow,
+                        pressed && index !== members.length - 1 && styles.btnPressedOpacity,
+                      ]}
                     >
-                      <ChevronDown size={16} color={index === members.length - 1 ? theme.colors.outline : theme.colors.primary} />
+                      <ChevronDown
+                        size={16}
+                        color={
+                          index === members.length - 1
+                            ? theme.colors.outline
+                            : theme.colors.primary
+                        }
+                      />
                     </Pressable>
                   </View>
 
@@ -280,7 +308,11 @@ export default function NovaKixikila() {
                   </View>
 
                   {!member.isMe && members.length > 2 && (
-                    <Pressable style={styles.removeBtn} onPress={() => removeMember(index)} hitSlop={10}>
+                    <Pressable
+                      style={({ pressed }) => [styles.removeBtn, pressed && styles.btnPressedOpacity]}
+                      onPress={() => removeMember(index)}
+                      hitSlop={10}
+                    >
                       <X size={18} color={theme.colors.error} />
                     </Pressable>
                   )}
@@ -288,7 +320,10 @@ export default function NovaKixikila() {
               ))}
             </View>
 
-            <Pressable style={styles.addMemberBtn} onPress={addMember}>
+            <Pressable
+              style={({ pressed }) => [styles.addMemberBtn, pressed && styles.cardPressed]}
+              onPress={addMember}
+            >
               <Plus size={18} color={theme.colors.primary} />
               <Text style={styles.addMemberBtnText}>Adicionar Novo Participante</Text>
             </Pressable>
@@ -296,7 +331,11 @@ export default function NovaKixikila() {
 
           {/* 4. Ação Principal */}
           <Pressable
-            style={[styles.saveBtn, !canSave && styles.saveBtnDisabled]}
+            style={({ pressed }) => [
+              styles.saveBtn,
+              !canSave && styles.saveBtnDisabled,
+              pressed && canSave && !saving && styles.btnPressedOpacity,
+            ]}
             onPress={handleSave}
             disabled={!canSave || saving}
           >
@@ -325,7 +364,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: theme.spacing.marginMobile,
-    paddingTop: theme.spacing.stackLg,
     paddingBottom: theme.spacing.stackMd,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.surfaceContainer,
@@ -338,6 +376,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  btnPressed: {
+    backgroundColor: theme.colors.surfaceContainerHigh,
+  },
+  btnPressedOpacity: {
+    opacity: 0.85,
+  },
+  cardPressed: {
+    backgroundColor: theme.colors.surfaceContainerHigh,
+  },
   headerTitle: {
     ...theme.typography.headlineLg,
     color: theme.colors.onBackground,
@@ -347,7 +394,6 @@ const styles = StyleSheet.create({
   content: {
     paddingHorizontal: theme.spacing.marginMobile,
     paddingTop: theme.spacing.stackLg,
-    paddingBottom: 60,
   },
   infoBanner: {
     flexDirection: 'row',
@@ -391,7 +437,7 @@ const styles = StyleSheet.create({
     borderRadius: theme.rounded.md,
     borderWidth: 1,
     borderColor: theme.colors.outlineVariant,
-    height: 56, // Fat-Finger friendly
+    height: 56,
     paddingHorizontal: theme.spacing.stackMd,
   },
   inputIcon: {
@@ -540,7 +586,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   saveBtn: {
-    height: 56, // Fat-Finger
+    height: 56,
     backgroundColor: theme.colors.primary,
     borderRadius: theme.rounded.full,
     flexDirection: 'row',

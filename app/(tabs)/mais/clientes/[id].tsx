@@ -1,10 +1,11 @@
+import { AlertConfig, AppAlertModal } from '@/src/components/AppAlertModal';
 import { theme } from '@/src/constants/theme';
 import { db } from '@/src/db/client';
 import { CustomerRepository } from '@/src/repositories/customer.repository';
 import { InvoiceRepository } from '@/src/repositories/invoice.repository';
 import { ProductSupplierRepository } from '@/src/repositories/product-supplier.repository';
 import { ProductRepository } from '@/src/repositories/product.repository';
-import { isValidAngolaPhone } from '@/src/utils/validation';
+import { formatAngolaPhone, isValidAngolaPhone } from '@/src/utils/validation';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
   ArrowLeft,
@@ -24,15 +25,22 @@ import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  FlatList, Image, Linking, Modal, Pressable,
+  FlatList,
+  Image,
+  Linking,
+  Modal,
+  Pressable,
   StyleSheet,
   Text,
   TextInput,
-  View
+  View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const customerRepo = new CustomerRepository(db);
 const invoiceRepo = new InvoiceRepository(db);
+const productSupplierRepo = new ProductSupplierRepository(db);
+const productRepo = new ProductRepository(db);
 
 type Customer = {
   id: string;
@@ -49,13 +57,11 @@ type Invoice = {
   createdAt: Date;
 };
 
-const productSupplierRepo = new ProductSupplierRepository(db);
-const productRepo = new ProductRepository(db);
-
 type ProductLink = { id: string; name: string; unit: string; photoUri: string | null };
 
 export default function ClienteDetalhe() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const insets = useSafeAreaInsets();
+  const { id } = useLocalSearchParams<{ id: string; }>();
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [name, setName] = useState('');
@@ -68,6 +74,40 @@ export default function ClienteDetalhe() {
   const [availableProducts, setAvailableProducts] = useState<ProductLink[]>([]);
 
   const phoneError = phone.length > 0 && !isValidAngolaPhone(phone);
+
+  // Estado para o alerta customizado
+  const [alertConfig, setAlertConfig] = useState<AlertConfig>({
+    visible: false,
+    title: '',
+    message: '',
+  });
+
+  const showAlert = (
+    title: string,
+    message: string,
+    type: 'success' | 'warning' | 'danger' | 'info' = 'info',
+    confirmText = 'OK',
+    onConfirm?: () => void,
+    showCancel = false,
+    onCancel?: () => void
+  ) => {
+    setAlertConfig({
+      visible: true,
+      title,
+      message,
+      type,
+      showCancel,
+      confirmText,
+      onConfirm: () => {
+        setAlertConfig((prev) => ({ ...prev, visible: false }));
+        if (onConfirm) onConfirm();
+      },
+      onCancel: () => {
+        setAlertConfig((prev) => ({ ...prev, visible: false }));
+        if (onCancel) onCancel();
+      },
+    });
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -83,7 +123,7 @@ export default function ClienteDetalhe() {
     ]);
     setCustomer(c);
     setName(c?.name ?? '');
-    setPhone(c?.phone ?? '');
+    setPhone(c?.phone ? formatAngolaPhone(c.phone) : '');
     setInvoices(inv);
 
     if (c?.type === 'fornecedor') {
@@ -98,7 +138,10 @@ export default function ClienteDetalhe() {
     if (!name.trim() || saving || phoneError) return;
     setSaving(true);
     try {
-      await customerRepo.update(id, { name: name.trim(), phone: phone.length > 0 ? phone.replace(/\D/g, '') : undefined });
+      await customerRepo.update(id, {
+        name: name.trim(),
+        phone: phone.length > 0 ? phone.replace(/\D/g, '') : undefined,
+      });
     } catch {
       Alert.alert('Erro', 'Não foi possível atualizar as informações.');
     } finally {
@@ -107,17 +150,33 @@ export default function ClienteDetalhe() {
   }
 
   function handleDelete() {
-    Alert.alert('Remover Contacto', `Tens a certeza que desejas remover ${customer?.name}?`, [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Remover',
-        style: 'destructive',
-        onPress: async () => {
+    customerRepo.canDelete(id).then((canDelete) => {
+      if (!canDelete) {
+
+
+        showAlert(
+          'Não é possível eliminar',
+          `${customer?.name} ainda tem dívidas por pagar. Recebe primeiro o valor em falta, ou verifica na Caderneta.`,
+          'warning',
+          'Ver Caderneta',
+          () => router.push(`/(tabs)/mais/caderneta/${id}`),
+          true
+        );
+        return;
+      }
+
+      showAlert(
+        'Remover Contacto',
+        `Tens a certeza que desejas remover ${customer?.name}?`, 'danger',
+        'Eliminar',
+        async () => {
           await customerRepo.softDelete(id);
           router.back();
         },
-      },
-    ]);
+        true
+      );
+
+    });
   }
 
   async function openProductPicker() {
@@ -138,7 +197,7 @@ export default function ClienteDetalhe() {
   }
 
   const handleCall = () => {
-    if (phone) Linking.openURL(`tel:${phone}`);
+    if (phone) Linking.openURL(`tel:${phone.replace(/\D/g, '')}`);
   };
 
   const handleMessage = () => {
@@ -161,8 +220,13 @@ export default function ClienteDetalhe() {
 
   return (
     <View style={styles.container}>
-      {/* 1. Header do Ecrã */}
-      <View style={styles.header}>
+      {/* 1. Header do Ecrã ajustado para Safe Area */}
+      <View
+        style={[
+          styles.header,
+          { paddingTop: Math.max(insets.top, 16) },
+        ]}
+      >
         <Pressable style={styles.backBtn} onPress={() => router.back()} hitSlop={12}>
           <ArrowLeft size={22} color={theme.colors.onBackground} />
         </Pressable>
@@ -177,7 +241,10 @@ export default function ClienteDetalhe() {
       <FlatList
         keyboardShouldPersistTaps="handled"
         style={styles.container}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: Math.max(insets.bottom, 16) + 40 },
+        ]}
         data={invoices}
         keyExtractor={(item) => item.id}
         showsVerticalScrollIndicator={false}
@@ -233,14 +300,20 @@ export default function ClienteDetalhe() {
               <View style={styles.inputGroup}>
                 <Text style={styles.label}>Telefone</Text>
                 <TextInput
-                  style={styles.input}
+                  style={[styles.input, phoneError && styles.inputError]}
                   value={phone}
-                  onChangeText={setPhone}
+                  onChangeText={(text) => setPhone(formatAngolaPhone(text))}
                   onBlur={handleSave}
                   keyboardType="phone-pad"
                   placeholder="9XX XXX XXX"
                   placeholderTextColor={theme.colors.outline}
+                  maxLength={11}
                 />
+                {phoneError && (
+                  <Text style={styles.errorText}>
+                    Número deve ter 9 dígitos e começar com 9
+                  </Text>
+                )}
               </View>
             </View>
 
@@ -302,7 +375,7 @@ export default function ClienteDetalhe() {
         renderItem={({ item }) => (
           <Pressable
             style={styles.invoiceCard}
-            onPress={() => router.push(`/(tabs)/faturas/${item.id}`)}
+            onPress={() => router.push({pathname: `/(tabs)/faturas/${item.id}`as any, params: {returnTo: `/mais/clientes/${id}`}})}
           >
             <View style={styles.invoiceLeft}>
               <View style={styles.iconCircle}>
@@ -331,12 +404,15 @@ export default function ClienteDetalhe() {
         ListFooterComponent={
           <View style={styles.footerActions}>
             <Pressable
-              style={[styles.saveBtn, !name.trim() && styles.saveBtnDisabled]}
+              style={[
+                styles.saveBtn,
+                (!name.trim() || phoneError || saving) && styles.saveBtnDisabled,
+              ]}
               onPress={async () => {
                 await handleSave();
                 router.back();
               }}
-              disabled={!name.trim() || saving}
+              disabled={!name.trim() || phoneError || saving}
             >
               <Text style={styles.saveBtnText}>
                 {saving ? 'A guardar...' : 'Guardar Alterações'}
@@ -349,11 +425,19 @@ export default function ClienteDetalhe() {
 
       <Modal visible={showProductPicker} transparent animationType="slide">
         <Pressable style={styles.pickerOverlay} onPress={() => setShowProductPicker(false)}>
-          <Pressable style={styles.pickerBox} onPress={() => { }}>
+          <Pressable
+            style={[
+              styles.pickerBox,
+              { paddingBottom: Math.max(insets.bottom, 20) },
+            ]}
+            onPress={() => { }}
+          >
             <Text style={styles.pickerTitle}>Vincular Produto</Text>
 
             {availableProducts.length === 0 ? (
-              <Text style={styles.emptyText}>Todos os produtos já estão vinculados a este fornecedor.</Text>
+              <Text style={styles.emptyText}>
+                Todos os produtos já estão vinculados a este fornecedor.
+              </Text>
             ) : (
               <FlatList
                 keyboardShouldPersistTaps="handled"
@@ -374,6 +458,18 @@ export default function ClienteDetalhe() {
           </Pressable>
         </Pressable>
       </Modal>
+
+      <AppAlertModal
+          visible={alertConfig.visible}
+          title={alertConfig.title}
+          message={alertConfig.message}
+          type={alertConfig.type}
+          confirmText={alertConfig.confirmText}
+          showCancel={alertConfig.showCancel}
+          onConfirm={alertConfig.onConfirm ?? (() => setAlertConfig((prev) => ({ ...prev, visible: false })))}
+          onCancel={alertConfig.onCancel ?? (() => setAlertConfig((prev) => ({ ...prev, visible: false })))}
+        />
+
     </View>
   );
 }
@@ -394,7 +490,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: theme.spacing.marginMobile,
-    paddingTop: theme.spacing.stackLg,
     paddingBottom: theme.spacing.stackMd,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.surfaceContainer,
@@ -422,7 +517,6 @@ const styles = StyleSheet.create({
   content: {
     paddingHorizontal: theme.spacing.marginMobile,
     paddingTop: theme.spacing.stackLg,
-    paddingBottom: 60,
   },
   profileCard: {
     alignItems: 'center',
@@ -509,6 +603,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.colors.outlineVariant,
   },
+  inputError: {
+    borderColor: theme.colors.error,
+  },
+  errorText: {
+    color: theme.colors.error,
+    fontSize: 12,
+    marginTop: 4,
+  },
   summaryCard: {
     backgroundColor: theme.colors.surfaceContainerLowest,
     borderRadius: theme.rounded.lg,
@@ -543,7 +645,6 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.outlineVariant,
     marginBottom: theme.spacing.stackLg,
   },
-
   invoiceCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -591,7 +692,7 @@ const styles = StyleSheet.create({
     marginTop: theme.spacing.stackLg,
   },
   saveBtn: {
-    height: 56, // Fat-Finger
+    height: 56,
     backgroundColor: theme.colors.primary,
     borderRadius: theme.rounded.full,
     flexDirection: 'row',
@@ -606,12 +707,31 @@ const styles = StyleSheet.create({
     ...theme.typography.mobileAction,
     color: theme.colors.onPrimary,
   },
-  sectionHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
   linkProductBtn: { flexDirection: 'row', gap: 4, alignItems: 'center' },
   linkProductBtnText: { color: theme.colors.primary, fontSize: 13, fontWeight: '600' },
-  linkedProductRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: theme.colors.outlineVariant },
+  linkedProductRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.outlineVariant,
+  },
   linkedProductThumb: { width: 32, height: 32, borderRadius: 8 },
-  linkedProductThumbPlaceholder: { width: 32, height: 32, borderRadius: 8, backgroundColor: theme.colors.surfaceContainer, alignItems: 'center', justifyContent: 'center' },
+  linkedProductThumbPlaceholder: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    backgroundColor: theme.colors.surfaceContainer,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   linkedProductName: { flex: 1, color: theme.colors.onSurface, fontSize: 14 },
   pickerOverlay: {
     flex: 1,
