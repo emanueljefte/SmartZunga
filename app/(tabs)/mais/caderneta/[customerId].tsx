@@ -237,7 +237,7 @@ export default function CadernetaCliente() {
               <View style={styles.invoiceHeader}>
                 <Pressable
                   style={({ pressed }) => [styles.invoiceInfo, pressed && { opacity: 0.8 }]}
-                  onPress={() => router.push({pathname: `/(tabs)/faturas/${item.id}` as any, params: { returnTo: `/mais/caderneta/${customerId}` }})}
+                  onPress={() => router.push({ pathname: `/(tabs)/faturas/${item.id}` as any, params: { returnTo: `/mais/caderneta/${customerId}` } })}
                 >
                   <Receipt size={20} color={theme.colors.primary} />
                   <View>
@@ -318,7 +318,11 @@ export default function CadernetaCliente() {
                     placeholderTextColor={theme.colors.outline}
                     keyboardType="numeric"
                     value={amount}
-                    onChangeText={setAmount}
+                    onChangeText={(text) => {
+                      // Remove estritamente tudo o que não for número
+                      const cleanDigits = text.replace(/\D/g, '');
+                      setAmount(cleanDigits);
+                    }}
                     autoFocus
                   />
                   <Pressable

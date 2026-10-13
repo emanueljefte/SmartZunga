@@ -17,6 +17,17 @@
         "APP_VARIANT": "slim"
       }
     },
+    "preview-arm64": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk",
+        "gradleCommand": ":app:assembleRelease -Pexpo.buildAndroidArchitectures=arm64-v8a"
+      },
+      "channel": "preview",
+      "env": {
+        "APP_VARIANT": "slim"
+      }
+    },
     "production": {
       "autoIncrement": true
     }

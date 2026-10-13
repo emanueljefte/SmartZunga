@@ -1,4 +1,4 @@
-import { AudioModule, RecordingPresets, useAudioRecorder } from 'expo-audio';
+import { AudioModule, createAudioPlayer, RecordingPresets, useAudioRecorder } from 'expo-audio';
 import { useState } from 'react';
 import {
   ParsedVoiceResult,
@@ -10,24 +10,30 @@ export function useVoiceRecorder() {
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const [isRecordingState, setIsRecordingState] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [result, setResult] = useState<ParsedVoiceResult | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [lastUri, setLastUri] = useState<string | null>(null);
 
   async function startRecording() {
     try {
-      // 1. Pedir permissões do microfone
       const status = await AudioModule.requestRecordingPermissionsAsync();
       if (!status.granted) {
         console.warn('Permissão de microfone negada');
         return;
       }
 
-      // 2. Preparar a gravação (garante a inicialização da sessão de áudio)
-      if (typeof audioRecorder.prepareToRecordAsync === 'function') {
-        await audioRecorder.prepareToRecordAsync();
+      // Configura o modo de áudio para gravação
+      await AudioModule.setAudioModeAsync({
+        allowsRecording: true,
+        // playsInSilentModeIOS: true,
+      });
+
+      if (audioRecorder.isRecording) {
+        await audioRecorder.stop();
       }
 
-      // 3. Iniciar a gravação
-      await audioRecorder.record();
+      setLastUri(null);
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
       setIsRecordingState(true);
     } catch (err) {
       console.error('Falha ao iniciar gravação', err);
@@ -35,41 +41,86 @@ export function useVoiceRecorder() {
     }
   }
 
-  async function stopRecording(): Promise<ParsedVoiceResult | null> {
-    setIsProcessing(true);
-
+  async function stopRecording(): Promise<string | null> {
     try {
-      // 1. Parar a gravação
-      await audioRecorder.stop();
+      if (audioRecorder.isRecording || isRecordingState) {
+        await audioRecorder.stop();
+      }
       setIsRecordingState(false);
 
-      // 2. Obter a URI do áudio gravado
       const uri = audioRecorder.uri;
-      
-      
       if (uri) {
-        const rawText = await transcribeAudioWithGroq(uri);
-        console.log(rawText);
-        const parsed = parseVoiceIntent(rawText);
-        setResult(parsed);
-        return parsed;
+        setLastUri(uri);
+        return uri;
       }
     } catch (error) {
-      console.error('Erro no processamento de voz:', error);
+      console.error('Erro ao parar gravação:', error);
     } finally {
       setIsRecordingState(false);
-      setIsProcessing(false);
     }
-
     return null;
+  }
+
+  // Descarta o áudio gravado se não gostar
+  function discardRecording() {
+    setLastUri(null);
+    setIsPlaying(false);
+  }
+
+  // Toca o áudio garantindo que o modo de áudio reproduz no altifalante
+  async function playLastRecording() {
+    if (!lastUri) return;
+    try {
+      // Garante modo de reprodução normal (altifalante)
+      await AudioModule.setAudioModeAsync({
+        allowsRecording: false,
+        // playsInSilentModeIOS: true,
+      });
+
+      setIsPlaying(true);
+      const player = createAudioPlayer(lastUri);
+      
+      player.addListener('playbackStatusUpdate', (status) => {
+        if (status.didJustFinish) {
+          setIsPlaying(false);
+        }
+      });
+
+      player.play();
+    } catch (err) {
+      console.error('Erro ao reproduzir áudio:', err);
+      setIsPlaying(false);
+    }
+  }
+
+  async function sendToGroq(uriToSend?: string): Promise<ParsedVoiceResult | null> {
+    const targetUri = uriToSend || lastUri;
+    if (!targetUri) return null;
+
+    setIsProcessing(true);
+    try {
+      const rawText = await transcribeAudioWithGroq(targetUri);
+      console.log('Transcrição Groq:', rawText);
+      const parsed = parseVoiceIntent(rawText);
+      return parsed;
+    } catch (error) {
+      console.error('Erro no processamento de voz:', error);
+      return null;
+    } finally {
+      setIsProcessing(false);
+      setLastUri(null);
+    }
   }
 
   return {
     isRecording: isRecordingState || audioRecorder.isRecording,
     isProcessing,
-    result,
+    isPlaying,
+    lastUri,
     startRecording,
     stopRecording,
-    clearResult: () => setResult(null),
+    discardRecording,
+    playLastRecording,
+    sendToGroq,
   };
 }

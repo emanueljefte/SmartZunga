@@ -29,8 +29,10 @@ export default function NovoClienteFornecedor() {
   const [phone, setPhone] = useState('');
   const [saving, setSaving] = useState(false);
 
+  // Regra de validação: nome deve ter pelo menos 2 caracteres alfabéticos
+  const isNameValid = name.trim().length >= 2;
   const phoneError = phone.length > 0 && !isValidAngolaPhone(phone);
-  const canSave = name.trim().length > 0 && (phone.length === 0 || isValidAngolaPhone(phone));
+  const canSave = isNameValid && (phone.length === 0 || isValidAngolaPhone(phone));
 
   async function handleSave() {
     if (!canSave || saving) return;
@@ -47,6 +49,12 @@ export default function NovoClienteFornecedor() {
       Alert.alert('Erro', 'Não foi possível guardar o contacto.');
       setSaving(false);
     }
+  }
+
+  // Sanitiza a entrada em tempo real, eliminando dígitos e caracteres especiais
+  function handleNameChange(text: string) {
+    const lettersOnly = text.replace(/[^A-Za-zÀ-ÖØ-öø-ÿ'\s]/g, '');
+    setName(lettersOnly);
   }
 
   function handlePhoneChange(text: string) {
@@ -111,7 +119,7 @@ export default function NovoClienteFornecedor() {
             </Pressable>
           </View>
 
-          {/* 3. Input de Nome */}
+          {/* 3. Input de Nome (Sem Números ou Símbolos) */}
           <View style={styles.inputGroup}>
             <Text style={styles.label}>Nome Completo <Text style={styles.required}>*</Text></Text>
             <View style={styles.inputWrapper}>
@@ -120,7 +128,7 @@ export default function NovoClienteFornecedor() {
                 placeholder="Ex: João Manuel"
                 placeholderTextColor={theme.colors.outline}
                 value={name}
-                onChangeText={setName}
+                onChangeText={handleNameChange}
                 autoFocus
               />
             </View>
@@ -151,7 +159,7 @@ export default function NovoClienteFornecedor() {
           </View>
         </ScrollView>
 
-        {/* 5. Botão de Guardar Fixo e Ajustado para Safe Area */}
+        {/* 5. Botão de Guardar Fixo */}
         <View
           style={[
             styles.footer,
@@ -211,7 +219,7 @@ const styles = StyleSheet.create({
   },
   required: {
     color: theme.colors.error,
-},
+  },
   typeRow: {
     flexDirection: 'row',
     gap: theme.spacing.stackSm,

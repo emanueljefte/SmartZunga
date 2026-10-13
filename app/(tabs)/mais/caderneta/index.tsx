@@ -34,7 +34,7 @@ type Debt = {
   customerPhotoUri?: string | null;
   totalOwed: number;
   invoiceCount: number;
-  lastPurchaseDate?: Date | string;
+  lastPurchaseDate?: Date | string; // <-- Confirma que está definido
   isOverdue?: boolean;
   oldestDebtDate: Date | string;
 };
@@ -127,7 +127,7 @@ export default function Caderneta() {
           <ArrowLeft size={22} color={theme.colors.onBackground} />
         </Pressable>
         <View>
-          <Text style={styles.headerTitle}>Caderneta (Fiado)</Text>
+          <Text style={styles.headerTitle}>Caderneta</Text>
           <Text style={styles.headerSubtitle}>Dívidas pendentes</Text>
         </View>
 
@@ -191,6 +191,8 @@ export default function Caderneta() {
           </View>
         }
         renderItem={({ item }) => {
+          console.log(item);
+          
           const isOverdue = item.isOverdue;
 
           return (
@@ -237,7 +239,11 @@ export default function Caderneta() {
                       >
                         Última:{' '}
                         {item.lastPurchaseDate
-                          ? new Date(item.lastPurchaseDate).toLocaleDateString('pt-AO', {
+                          ? new Date(
+                              typeof item.lastPurchaseDate === 'number'
+                                ? item.lastPurchaseDate * 1000
+                                : item.lastPurchaseDate
+                            ).toLocaleDateString('pt-AO', {
                               day: '2-digit',
                               month: 'short',
                               year: 'numeric',

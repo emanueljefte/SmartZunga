@@ -5,6 +5,7 @@ import theme from '@/src/constants/theme';
 import { getPriceLabel } from '@/src/constants/unit-labels';
 import { db } from '@/src/db/client';
 import { ProductRepository } from '@/src/repositories/product.repository';
+import { isValidProductName } from '@/src/utils/validation';
 import { router, useLocalSearchParams } from 'expo-router';
 import { ArrowLeft, Check } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
@@ -22,6 +23,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const productRepo = new ProductRepository(db);
+const MAX_VALUE = 1000000; // Teto de 1 Milhão Kz
 
 const UNITS = [
   { value: 'unidade', label: 'Unidade' },
@@ -37,7 +39,6 @@ export default function EditarProduto() {
   const [name, setName] = useState('');
   const [unit, setUnit] = useState<(typeof UNITS)[number]['value']>('unidade');
   const [salePrice, setSalePrice] = useState('');
-  const [costPrice, setCostPrice] = useState('');
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [categoryId, setCategoryId] = useState<string | null>(null);
@@ -53,14 +54,60 @@ export default function EditarProduto() {
       if (!p) return;
       setName(p.name);
       setUnit(p.unit);
-      setSalePrice(String(p.salePrice ?? ''));
-      setCostPrice(p.costPrice === null || p.costPrice === undefined ? '' : String(p.costPrice));
+      
+      // Formata o preço inicial carregado com pontos de milhar
+      const initialPrice = p.salePrice ? p.salePrice.toLocaleString('pt-PT') : '';
+      setSalePrice(initialPrice);
+      
       setPhotoUri(p.photoUri ?? null);
       setCategoryId(p.categoryId ?? null);
     });
   }, [id]);
 
-  const canSave = name.trim().length > 0 && Number(salePrice) > 0;
+  /**
+   * Garante que o nome do produto comece obrigatoriamente com uma letra/caractere alfabético.
+   * Se o primeiro caractere for número ou símbolo, remove-o automaticamente.
+   */
+  const handleNameChange = (text: string) => {
+    if (text.length > 0) {
+      // Se o primeiro caractere não for uma letra (A-Z ou acentuadas), remove-o
+      const cleanText = text.replace(/^[^a-zA-ZÀ-ÿ]+/, '');
+      setName(cleanText);
+    } else {
+      setName('');
+    }
+  };
+
+  /**
+   * Formata número inteiro com pontos de milhar (limite até 1.000.000)
+   */
+  const formatNumberWithDots = (value: string): string => {
+    const raw = value.replace(/[^0-9]/g, '');
+    if (!raw) return '';
+    const numeric = parseInt(raw, 10);
+    if (numeric > MAX_VALUE) {
+      return MAX_VALUE.toLocaleString('pt-PT');
+    }
+    return numeric.toLocaleString('pt-PT');
+  };
+
+  const handlePriceChange = (text: string) => {
+    const formatted = formatNumberWithDots(text);
+    setSalePrice(formatted);
+  };
+
+  const parseNumericInput = (val: string): number => {
+    if (!val) return 0;
+    const clean = val.replace(/\./g, '').trim();
+    const parsed = parseInt(clean, 10);
+    return isNaN(parsed) ? 0 : parsed;
+  };
+
+  const parsedSalePrice = parseNumericInput(salePrice);
+
+  // Validações estritas: nome deve começar por caracteres válidos e preço > 0
+  const nameError = name.trim().length > 0 && !isValidProductName(name);
+  const canSave = name.trim().length > 0 && !nameError && parsedSalePrice > 0;
 
   async function handleSave() {
     if (!canSave || saving) return;
@@ -69,8 +116,7 @@ export default function EditarProduto() {
       await productRepo.update(id, {
         name: name.trim(),
         unit,
-        salePrice: Number(salePrice),
-        costPrice: Number(costPrice) > 0 ? Number(costPrice) : undefined,
+        salePrice: parsedSalePrice,
         photoUri,
         categoryId,
       });
@@ -123,14 +169,19 @@ export default function EditarProduto() {
                 Nome do produto <Text style={styles.required}>*</Text>
               </Text>
               <TextInput
-                style={[styles.input, isNameFocused && styles.inputFocused]}
+                style={[styles.input, isNameFocused && styles.inputFocused, nameError && styles.inputError]}
                 value={name}
-                onChangeText={setName}
+                onChangeText={handleNameChange}
                 onFocus={() => setIsNameFocused(true)}
                 onBlur={() => setIsNameFocused(false)}
                 placeholder="Ex: Coca-Cola 33cl"
                 placeholderTextColor={theme.colors.outline}
               />
+              {nameError && (
+                <Text style={styles.errorText}>
+                  O nome deve começar com letras e não pode conter apenas números.
+                </Text>
+              )}
             </View>
 
             <View style={styles.inputGroup}>
@@ -141,7 +192,7 @@ export default function EditarProduto() {
 
           {/* Grupo 2: Venda & Formato */}
           <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Venda & Preço</Text>
+            <Text style={styles.sectionTitle}>Venda & Preço (Máx: 1.000.000 Kz)</Text>
 
             <View style={styles.inputGroup}>
               <Text style={styles.label}>
@@ -179,12 +230,12 @@ export default function EditarProduto() {
                 <Text style={styles.currencyPrefix}>Kz</Text>
                 <TextInput
                   style={styles.priceInput}
-                  keyboardType="numeric"
+                  keyboardType="number-pad"
                   value={salePrice}
-                  onChangeText={setSalePrice}
+                  onChangeText={handlePriceChange}
                   onFocus={() => setIsPriceFocused(true)}
                   onBlur={() => setIsPriceFocused(false)}
-                  placeholder="0,00"
+                  placeholder="0"
                   placeholderTextColor={theme.colors.outline}
                 />
               </View>
@@ -289,6 +340,14 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: 'transparent',
   },
+  inputError: {
+    borderColor: theme.colors.error,
+  },
+  errorText: {
+    color: theme.colors.error,
+    fontSize: 12,
+    marginTop: 4,
+  },
   required: {
     color: theme.colors.error,
   },
@@ -296,7 +355,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: theme.colors.surfaceContainerLow ?? '#f7f7f8',
-    borderRadius: 12,
+    borderRadius: theme.rounded.default,
     paddingHorizontal: 16,
     borderWidth: 1.5,
     borderColor: 'transparent',

@@ -147,6 +147,7 @@ export class InvoiceRepository {
         totalOwed: sql<number>`SUM(${invoices.total} - ${invoices.paidAmount})`,
         invoiceCount: sql<number>`COUNT(*)`,
         oldestDebtDate: sql<Date>`MIN(${invoices.createdAt})`,
+        lastPurchaseDate: sql<Date>`MAX(${invoices.createdAt})`, // <-- Adiciona esta linha
       })
       .from(invoices)
       .innerJoin(customers, eq(customers.id, invoices.customerId))

@@ -212,23 +212,33 @@ export default function Perfil() {
               </>
             ) : (
               <View style={styles.editForm}>
+                {/* Nome do Negócio */}
                 <View style={styles.inputGroup}>
                   <Text style={styles.inputLabel}>NOME DO NEGÓCIO</Text>
                   <TextInput
                     style={styles.editInput}
                     value={nameInput}
-                    onChangeText={setNameInput}
+                    onChangeText={(text) => {
+                      // Permite digitação livre mas previne espaços no início
+                      setNameInput(text.trimStart());
+                    }}
                     placeholder="Ex: Cantinho da Maria"
                     placeholderTextColor={theme.colors.outline}
+                    maxLength={40}
                   />
                 </View>
 
+                {/* Nome do Proprietário (Apenas Letras e Espaços) */}
                 <View style={styles.inputGroup}>
                   <Text style={styles.inputLabel}>TEU NOME (PROPRIETÁRIO)</Text>
                   <TextInput
                     style={[styles.editInput, errorMessage ? styles.inputError : null]}
                     value={ownerNameInput}
-                    onChangeText={handleNameChange}
+                    onChangeText={(text) => {
+                      // Sanitiza em tempo real: bloqueia números e caracteres especiais
+                      const cleanLettersOnly = text.replace(/[^A-Za-zÀ-ÖØ-öø-ÿ'\s]/g, '');
+                      handleNameChange(cleanLettersOnly);
+                    }}
                     placeholder="Ex: Maria Silva"
                     placeholderTextColor={theme.colors.outline}
                     maxLength={50}
@@ -236,6 +246,7 @@ export default function Perfil() {
                   {errorMessage ? <Text style={styles.errorText}>{errorMessage}</Text> : null}
                 </View>
 
+                {/* Ações de Guardar / Cancelar */}
                 <View style={styles.editActions}>
                   <Pressable
                     style={({ pressed }) => [styles.editCancelBtn, pressed && styles.btnPressed]}

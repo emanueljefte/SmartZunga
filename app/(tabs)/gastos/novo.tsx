@@ -28,28 +28,45 @@ const expenseRepo = new ExpenseRepository(db);
 export default function NovoGasto() {
   const insets = useSafeAreaInsets();
 
-  const [description, setDescription] = useState('');
-  const [amount, setAmount] = useState('');
-  const [saving, setSaving] = useState(false);
-
-  const { type: initialType, category: initialCategory } = useLocalSearchParams<{
+  const { id, type: initialType, category: initialCategory } = useLocalSearchParams<{
+    id?: string;
     type?: ExpenseType;
     category?: string;
   }>();
 
+  const [description, setDescription] = useState('');
+  const [amount, setAmount] = useState('');
+  const [saving, setSaving] = useState(false);
   const [type, setType] = useState<ExpenseType>(initialType ?? 'gasto');
   const [category, setCategory] = useState<string | null>(initialCategory ?? null);
-  const categories = CATEGORIES_BY_TYPE[type] || [];
 
+  const categories = CATEGORIES_BY_TYPE[type] || [];
   const canSave = category !== null && Number(amount) > 0;
 
   const isFirstRender = useRef(true);
+
+  // Se houver um ID, carrega os dados para edição
+  useEffect(() => {
+    if (!id) return;
+
+    expenseRepo.findById(id).then((record) => {
+      if (!record) return;
+      setType(record.type);
+      setCategory(record.category);
+      setDescription(record.description ?? '');
+      setAmount(record.amount ? record.amount.toString() : '');
+    });
+  }, [id]);
+
   useEffect(() => {
     if (isFirstRender.current) {
       isFirstRender.current = false;
       return;
     }
-    setCategory(null);
+    // Apenas limpa a categoria ao alterar o tipo manualmente se não estiver a carregar o registo inicial
+    if (!id) {
+      setCategory(null);
+    }
   }, [type]);
 
   async function handleSave() {
@@ -57,12 +74,21 @@ export default function NovoGasto() {
     setSaving(true);
 
     try {
-      await expenseRepo.create({
-        type,
-        category: category!,
-        description: description.trim(),
-        amount: Number(amount),
-      });
+      if (id) {
+        await expenseRepo.update(id, {
+          type,
+          category: category!,
+          description: description.trim(),
+          amount: Number(amount),
+        });
+      } else {
+        await expenseRepo.create({
+          type,
+          category: category!,
+          description: description.trim(),
+          amount: Number(amount),
+        });
+      }
       router.back();
     } catch {
       Alert.alert('Erro', 'Não foi possível guardar o registo.');
@@ -70,7 +96,6 @@ export default function NovoGasto() {
     }
   }
 
-  // Offset para descompensar a altura do Header + Safe Area Top
   const headerHeight = 56 + Math.max(insets.top, 16);
 
   return (
@@ -89,14 +114,13 @@ export default function NovoGasto() {
           >
             <ArrowLeft size={20} color={theme.colors.onBackground} />
           </Pressable>
-          <Text style={styles.headerTitle}>Novo Registo no Caixa</Text>
+          <Text style={styles.headerTitle}>{id ? 'Editar Movimento' : 'Novo Registo no Caixa'}</Text>
           <View style={{ width: 40 }} />
         </View>
 
         <ScrollView
           contentContainerStyle={[
             styles.content,
-            // Aumentamos o padding inferior para garantir espaço extra acima do botão fixo + teclado
             { paddingBottom: Math.max(insets.bottom, 16) + 140 },
           ]}
           keyboardShouldPersistTaps="handled"
@@ -188,7 +212,7 @@ export default function NovoGasto() {
 
           {/* Campo de Valor em Grande */}
           <View style={styles.inputGroup}>
-            <Text style={styles.sectionLabel}>VALOR EM KWANZAS (KZ)</Text>
+            <Text style={styles.sectionLabel}>VALOR (Kz)</Text>
             <View style={styles.amountInputContainer}>
               <Text style={styles.currencyPrefix}>Kz</Text>
               <TextInput
@@ -197,7 +221,11 @@ export default function NovoGasto() {
                 placeholderTextColor={theme.colors.outline}
                 keyboardType="numeric"
                 value={amount}
-                onChangeText={setAmount}
+                onChangeText={(text) => {
+                  // Remove tudo o que não for número para evitar caracteres inválidos
+                  const numericOnly = text.replace(/[^0-9]/g, '');
+                  setAmount(numericOnly);
+                }}
               />
             </View>
           </View>
@@ -232,7 +260,7 @@ export default function NovoGasto() {
                 !canSave && styles.saveBtnTextDisabled,
               ]}
             >
-              {saving ? 'A guardar...' : 'Guardar Registo'}
+              {saving ? 'A guardar...' : id ? 'Guardar Alterações' : 'Guardar Registo'}
             </Text>
             {canSave && !saving && <Check size={20} color={theme.colors.onPrimary} />}
           </Pressable>

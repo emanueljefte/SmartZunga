@@ -18,6 +18,7 @@ import { getProfilePhoto, getSettingValue } from "@/src/repositories/settings.re
 import { getSyncStatus, SyncStatus } from "@/src/services/sync-status.service";
 import { router, useFocusEffect } from "expo-router";
 import {
+  AlertCircle,
   BookOpen,
   ChevronRight,
   CloudCheck,
@@ -28,13 +29,16 @@ import {
   PlusCircle,
   RotateCcw,
   ShoppingBag,
+  TrendingDown,
   TrendingUp,
   Truck,
   Wallet,
+  X,
 } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Animated,
+  Modal,
   NativeScrollEvent,
   NativeSyntheticEvent,
   Pressable,
@@ -78,9 +82,14 @@ export default function Home() {
   const footerTranslateY = useRef(new Animated.Value(0)).current;
   const lastScrollY = useRef(0);
   const [salesProfit, setSalesProfit] = useState(0);
+  const [costOfGoods, setCostOfGoods] = useState(0);
+  const [businessExpenses, setBusinessExpenses] = useState(0);
   const [phase1Loading, setPhase1Loading] = useState(true);
   const [phase2Loading, setPhase2Loading] = useState(true);
   const [profilePhoto, setProfilePhoto] = useState<string | null>(null);
+
+  // Estados para os Modais Explicativos dos Cards
+  const [activeModal, setActiveModal] = useState<'received' | 'profit' | null>(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -101,14 +110,16 @@ export default function Home() {
       const biz = await getSettingValue('business_name');
       if (biz) setBusinessName(biz);
 
-      // Fase 1 — O que aparece sem scroll: métricas + lucro + foto
-      const [s, sales, photo] = await Promise.all([
+      // Fase 1 — Métricas + Lucro detalhado + foto
+      const [s, salesData, photo] = await Promise.all([
         getTodaySummary(),
         getSalesProfit('hoje'),
         getProfilePhoto(),
       ]);
       setSummary(s);
-      setSalesProfit(sales.salesProfit);
+      setSalesProfit(salesData.salesProfit);
+      setCostOfGoods(salesData.costOfGoods);
+      setBusinessExpenses(salesData.businessExpenses ?? 0);
       setProfilePhoto(photo);
       setPhase1Loading(false);
 
@@ -158,6 +169,9 @@ export default function Home() {
       params: { repeatFrom: lastSale.invoiceId },
     });
   }
+
+  const isProfitNegative = salesProfit < 0;
+  const pendingAmountToday = Math.max(0, summary.totalSold - summary.cashReceived);
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
@@ -212,7 +226,7 @@ export default function Home() {
             />
           }
         >
-          {/* 3. Métricas Principais (Responsivas) */}
+          {/* 3. Métricas Principais (Clicáveis para ver composição) */}
           <View style={styles.metricsContainer}>
             <View style={[styles.metricsRow, isSmallScreen && styles.metricsColumn]}>
               {phase1Loading ? (
@@ -228,7 +242,11 @@ export default function Home() {
                 </>
               ) : (
                 <>
-                  <View style={styles.metricCard}>
+                  {/* Card Recebido Hoje (Aprimorado e Clicável) */}
+                  <Pressable
+                    style={({ pressed }) => [styles.metricCard, pressed && styles.pressed]}
+                    onPress={() => setActiveModal('received')}
+                  >
                     <View style={styles.metricHeader}>
                       <Text style={styles.metricLabel}>Recebido Hoje</Text>
                       <TrendingUp size={18} color={theme.colors.primary} />
@@ -237,18 +255,47 @@ export default function Home() {
                       {summary.cashReceived.toLocaleString('pt-AO')}
                       <Text style={styles.currencySymbol}> Kz</Text>
                     </Text>
-                  </View>
-
-                  <View style={styles.metricCard}>
-                    <View style={styles.metricHeader}>
-                      <Text style={styles.metricLabel}>Lucro das Vendas</Text>
-                      <Wallet size={18} color={theme.colors.secondary} />
+                    <View style={styles.metricSubInfoRow}>
+                      <Text style={styles.metricSubInfoText}>
+                        Faturado: {summary.totalSold.toLocaleString('pt-AO')} Kz
+                      </Text>
                     </View>
-                    <Text style={[styles.metricValue, isSmallScreen && { fontSize: 18 }]}>
+                    <Text style={styles.metricTapHint}>Toque para ver detalhes</Text>
+                  </Pressable>
+
+                  {/* Card Lucro das Vendas (Clicável) */}
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.metricCard,
+                      isProfitNegative && styles.metricCardNegative,
+                      pressed && styles.pressed,
+                    ]}
+                    onPress={() => setActiveModal('profit')}
+                  >
+                    <View style={styles.metricHeader}>
+                      <Text style={[styles.metricLabel, isProfitNegative && styles.metricLabelNegative]}>
+                        {isProfitNegative ? 'Prejuízo de Hoje' : 'Lucro das Vendas'}
+                      </Text>
+                      {isProfitNegative ? (
+                        <TrendingDown size={18} color={theme.colors.error} />
+                      ) : (
+                        <Wallet size={18} color={theme.colors.secondary} />
+                      )}
+                    </View>
+                    <Text 
+                      style={[
+                        styles.metricValue, 
+                        isProfitNegative && { color: theme.colors.error },
+                        isSmallScreen && { fontSize: 18 }
+                      ]}
+                    >
                       {salesProfit.toLocaleString('pt-AO')}
                       <Text style={styles.currencySymbol}> Kz</Text>
                     </Text>
-                  </View>
+                    <Text style={[styles.metricTapHint, isProfitNegative && { color: theme.colors.error }]}>
+                      Toque para ver detalhes
+                    </Text>
+                  </Pressable>
                 </>
               )}
             </View>
@@ -425,6 +472,141 @@ export default function Home() {
         </Pressable>
       </Animated.View>
 
+      {/* Modal Detalhado Aprimorado: Recebido Hoje */}
+      <Modal visible={activeModal === 'received'} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Detalhes: Recebido Hoje</Text>
+              <Pressable onPress={() => setActiveModal(null)} hitSlop={12}>
+                <X size={20} color={theme.colors.onSurfaceVariant} />
+              </Pressable>
+            </View>
+
+            <Text style={styles.modalSubtitle}>
+              Acompanha o dinheiro que efetivamente entrou na caixa comparado com o valor total negociado hoje.
+            </Text>
+
+            <View style={styles.modalRow}>
+              <Text style={styles.modalRowLabel}>Total das Vendas (Bruto):</Text>
+              <Text style={styles.modalRowValue}>{summary.totalSold.toLocaleString('pt-AO')} Kz</Text>
+            </View>
+
+            <View style={styles.modalRow}>
+              <Text style={styles.modalRowLabel}>Dinheiro Líquido Recebido:</Text>
+              <Text style={[styles.modalRowValue, { color: theme.colors.primary, fontWeight: '700' }]}>
+                {summary.cashReceived.toLocaleString('pt-AO')} Kz
+              </Text>
+            </View>
+
+            {pendingAmountToday > 0 && (
+              <View style={styles.modalRow}>
+                <Text style={styles.modalRowLabel}>Valor Fiado / Caderneta (Hoje):</Text>
+                <Text style={[styles.modalRowValue, { color: theme.colors.tertiary }]}>
+                  {pendingAmountToday.toLocaleString('pt-AO')} Kz
+                </Text>
+              </View>
+            )}
+
+            <View style={styles.modalDivider} />
+
+            <View style={styles.modalInfoBox}>
+              <ShoppingBag size={16} color={theme.colors.primary} />
+              <Text style={styles.modalInfoText}>
+                Total de {summary.invoiceCount} {summary.invoiceCount === 1 ? 'fatura gerada' : 'faturas geradas'} nas operações de hoje.
+              </Text>
+            </View>
+
+            <Pressable
+              style={styles.modalCloseBtn}
+              onPress={() => setActiveModal(null)}
+            >
+              <Text style={styles.modalCloseBtnText}>Entendido</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Modal Detalhado: Lucro / Prejuízo das Vendas */}
+      <Modal visible={activeModal === 'profit'} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>
+                {isProfitNegative ? 'Análise de Prejuízo do Dia' : 'Composição do Lucro Real'}
+              </Text>
+              <Pressable onPress={() => setActiveModal(null)} hitSlop={12}>
+                <X size={20} color={theme.colors.onSurfaceVariant} />
+              </Pressable>
+            </View>
+
+            <Text style={styles.modalSubtitle}>
+              {isProfitNegative
+                ? 'Os custos e gastos do negócio superaram o total faturado nas vendas hoje.'
+                : 'Cálculo limpo obtido através das vendas de hoje após abater todos os custos e despesas:'}
+            </Text>
+
+            <View style={styles.modalRow}>
+              <Text style={styles.modalRowLabel}>(+) Total Recebido:</Text>
+              <Text style={styles.modalRowValue}>+{summary.cashReceived.toLocaleString('pt-AO')} Kz</Text>
+            </View>
+
+            <View style={styles.modalRow}>
+              <Text style={styles.modalRowLabel}>(-) Custo dos Produtos:</Text>
+              <Text style={[styles.modalRowValue, { color: theme.colors.error }]}>
+                -{costOfGoods.toLocaleString('pt-AO')} Kz
+              </Text>
+            </View>
+
+            <View style={styles.modalRow}>
+              <Text style={styles.modalRowLabel}>(-) Gastos do Negócio:</Text>
+              <Text style={[styles.modalRowValue, { color: theme.colors.error }]}>
+                -{businessExpenses.toLocaleString('pt-AO')} Kz
+              </Text>
+            </View>
+
+            <View style={styles.modalDivider} />
+
+            {/* Resultado Final com Diferenciação Positiva / Negativa */}
+            <View style={styles.modalResultContainer}>
+              <View style={styles.modalRow}>
+                <Text style={[styles.modalRowLabel, { fontWeight: '700', color: theme.colors.onBackground }]}>
+                  = {isProfitNegative ? 'Prejuízo Líquido:' : 'Lucro Líquido Real:'}
+                </Text>
+                <Text 
+                  style={[
+                    styles.modalRowValue, 
+                    { 
+                      fontWeight: '800', 
+                      fontSize: 16,
+                      color: isProfitNegative ? theme.colors.error : theme.colors.secondary 
+                    }
+                  ]}
+                >
+                  {salesProfit.toLocaleString('pt-AO')} Kz
+                </Text>
+              </View>
+            </View>
+
+            {isProfitNegative && (
+              <View style={styles.warningAlertBox}>
+                <AlertCircle size={16} color={theme.colors.error} />
+                <Text style={styles.warningAlertText}>
+                  Atenção: Os gastos operacionais ou o custo das mercadorias estão acima do volume de vendas.
+                </Text>
+              </View>
+            )}
+
+            <Pressable
+              style={[styles.modalCloseBtn, isProfitNegative && { backgroundColor: theme.colors.error }]}
+              onPress={() => setActiveModal(null)}
+            >
+              <Text style={styles.modalCloseBtnText}>Fechar</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
       {/* Modal de Chamada de Fornecedor */}
       {callModalProduct && (
         <CallSupplierModal
@@ -519,6 +701,10 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.05,
     shadowRadius: 2,
   },
+  metricCardNegative: {
+    borderColor: theme.colors.error,
+    backgroundColor: 'rgba(211, 47, 47, 0.03)',
+  },
   metricHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -530,6 +716,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: theme.colors.onSurfaceVariant,
   },
+  metricLabelNegative: {
+    color: theme.colors.error,
+    fontWeight: '700',
+  },
   metricValue: {
     ...theme.typography.headlineMd,
     color: theme.colors.onSurface,
@@ -538,6 +728,20 @@ const styles = StyleSheet.create({
   currencySymbol: {
     fontSize: 12,
     fontWeight: '400',
+  },
+  metricSubInfoRow: {
+    marginTop: 4,
+  },
+  metricSubInfoText: {
+    fontSize: 11,
+    color: theme.colors.onSurfaceVariant,
+    fontWeight: '500',
+  },
+  metricTapHint: {
+    fontSize: 10,
+    color: theme.colors.primary,
+    marginTop: 6,
+    fontWeight: '600',
   },
   metricHint: {
     ...theme.typography.bodyMd,
@@ -746,5 +950,109 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.75,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  modalContent: {
+    width: '100%',
+    maxWidth: 400,
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    borderRadius: 20,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  modalTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: theme.colors.onBackground,
+  },
+  modalSubtitle: {
+    fontSize: 13,
+    color: theme.colors.onSurfaceVariant,
+    marginBottom: 16,
+    lineHeight: 18,
+  },
+  modalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 8,
+  },
+  modalRowLabel: {
+    fontSize: 14,
+    color: theme.colors.onSurfaceVariant,
+  },
+  modalRowValue: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: theme.colors.onBackground,
+  },
+  modalDivider: {
+    height: 1,
+    backgroundColor: theme.colors.outlineVariant,
+    marginVertical: 12,
+  },
+  modalInfoBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.surfaceContainerLow,
+    padding: 10,
+    borderRadius: 10,
+    gap: 8,
+    marginBottom: 16,
+  },
+  modalInfoText: {
+    fontSize: 12,
+    color: theme.colors.onSurfaceVariant,
+    flex: 1,
+    fontWeight: '500',
+  },
+  modalResultContainer: {
+    backgroundColor: theme.colors.surfaceContainerLow,
+    borderRadius: 12,
+    paddingHorizontal: 4,
+    marginBottom: 12,
+  },
+  warningAlertBox: {
+    flexDirection: 'row',
+    backgroundColor: 'rgba(211, 47, 47, 0.08)',
+    padding: 10,
+    borderRadius: 10,
+    gap: 8,
+    alignItems: 'center',
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(211, 47, 47, 0.2)',
+  },
+  warningAlertText: {
+    fontSize: 12,
+    color: theme.colors.error,
+    flex: 1,
+    fontWeight: '500',
+  },
+  modalCloseBtn: {
+    backgroundColor: theme.colors.primary,
+    height: 44,
+    borderRadius: 22,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  modalCloseBtnText: {
+    color: theme.colors.onPrimary,
+    fontWeight: '700',
+    fontSize: 14,
   },
 });

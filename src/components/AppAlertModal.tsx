@@ -1,5 +1,5 @@
 import theme from '@/src/constants/theme';
-import { AlertTriangle, CheckCircle2, Info, XCircle } from 'lucide-react-native';
+import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react-native';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 
 export type AlertType = 'info' | 'success' | 'warning' | 'danger';
@@ -23,7 +23,7 @@ export interface AppAlertProps {
   message: string;
   confirmText?: string;
   cancelText?: string;
-  onConfirm?: () => void; // <--- Tornado opcional
+  onConfirm?: () => void;
   onCancel?: () => void;
   showCancel?: boolean;
 }
@@ -67,33 +67,28 @@ export function AppAlertModal({
 
   if (!visible) return null;
 
-  const handleConfirm = () => {
-    if (onConfirm) {
-      onConfirm();
-    } else if (onCancel) {
-      onCancel();
-    }
-  };
-
   return (
     <Modal transparent animationType="fade" visible={visible} onRequestClose={onCancel}>
       <View style={styles.overlay}>
         <View style={styles.dialogContainer}>
-          {/* Ícone Indicador de Tipo */}
+          {/* Botão X para fechar estritamente o modal */}
+          <Pressable style={styles.closeIconBtn} onPress={onCancel} hitSlop={12}>
+            <X size={20} color={theme.colors.onSurfaceVariant} />
+          </Pressable>
+
+          {/* Restante do conteúdo... */}
           <View style={[styles.iconWrapper, { backgroundColor: config.bgColor }]}>
             <IconComponent size={28} color={config.color} />
           </View>
 
-          {/* Textos Informativos */}
           <Text style={styles.title}>{title}</Text>
           <Text style={styles.message}>{message}</Text>
 
-          {/* Botões de Ação */}
           <View style={styles.actionRow}>
             {showCancel && (
               <Pressable
                 style={({ pressed }) => [styles.cancelButton, pressed && styles.pressed]}
-                onPress={onCancel}
+                onPress={onCancel} // Apenas fecha o modal
               >
                 <Text style={styles.cancelText}>{cancelText}</Text>
               </Pressable>
@@ -106,7 +101,7 @@ export function AppAlertModal({
                 pressed && styles.pressed,
                 !showCancel && { flex: 1 },
               ]}
-              onPress={handleConfirm}
+              onPress={onConfirm} // Executa a ação principal (Editar ou Confirmar Eliminação)
             >
               <Text style={[styles.confirmText, type === 'danger' && styles.dangerText]}>
                 {confirmText}
@@ -141,6 +136,13 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.15,
     shadowRadius: 12,
+    position: 'relative',
+  },
+  closeIconBtn: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    padding: 4,
   },
   iconWrapper: {
     width: 56,

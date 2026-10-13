@@ -1,3 +1,4 @@
+import { AlertConfig, AppAlertModal } from '@/src/components/AppAlertModal';
 import { AvatarInitials } from '@/src/components/AvatarInitials';
 import {
   getCategoryIcon,
@@ -14,9 +15,11 @@ import { router, useFocusEffect } from 'expo-router';
 import {
   ArrowDownCircle,
   ArrowUpCircle,
+  Pencil,
   Plus,
   Receipt,
   RotateCw,
+  Trash2,
   TrendingDown,
   Wallet,
 } from 'lucide-react-native';
@@ -51,6 +54,73 @@ export default function Gastos() {
   const [todayOutflow, setTodayOutflow] = useState({ negocio: 0, casa: 0 });
   const [todayExtra, setTodayExtra] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+
+  // Estado para controlar o modal de alerta customizado (ex: confirmação de exclusão)
+  const [alertConfig, setAlertConfig] = useState<AlertConfig>({
+    visible: false,
+    title: '',
+    message: '',
+  });
+
+  const showAlert = (
+    title: string,
+    message: string,
+    type: 'success' | 'warning' | 'danger' | 'info' = 'info',
+    confirmText = 'OK',
+    onConfirm?: () => void,
+    showCancel = false,
+    cancelText = 'Cancelar',
+    onCancel?: () => void
+  ) => {
+    setAlertConfig({
+      visible: true,
+      title,
+      message,
+      type,
+      showCancel,
+      confirmText,
+      cancelText,
+      onConfirm: () => {
+        setAlertConfig((prev) => ({ ...prev, visible: false }));
+        if (onConfirm) onConfirm();
+      },
+      onCancel: () => {
+        setAlertConfig((prev) => ({ ...prev, visible: false }));
+        if (onCancel) onCancel();
+      },
+    });
+  };
+
+  // Função para executar a eliminação do registo com confirmação
+  const handleDeleteExpense = (item: RecentExpense) => {
+    showAlert(
+      'Eliminar Registo',
+      `Tens a certeza que queres eliminar "${getCategoryLabel(item.type, item.category)}" de ${item.amount.toLocaleString('pt-AO')} Kz?`,
+      'danger',
+      'Sim, Eliminar',
+      async () => {
+        try {
+          await expenseRepo.delete(item.id);
+          load();
+        } catch {
+          showAlert('Erro', 'Não foi possível eliminar o movimento.', 'danger');
+        }
+      },
+      true,
+      'Cancelar',
+      () => {
+        setAlertConfig((prev) => ({ ...prev, visible: false }));
+      }
+    );
+  };
+
+  // Função de Edição direta
+  const handleEditExpense = (item: RecentExpense) => {
+    router.push({
+      pathname: '/(tabs)/gastos/novo',
+      params: { id: item.id },
+    });
+  };
 
   const load = useCallback(async () => {
     setRefreshing(true);
@@ -197,7 +267,7 @@ export default function Gastos() {
           </View>
         </View>
 
-        {/* Secção: Movimentos Recentes */}
+        {/* Secção: Movimentos Recentes com Botões de Ação na Linha */}
         <View style={styles.section}>
           <View style={styles.sectionHeaderRow}>
             <Text style={styles.sectionTitle}>Movimentos de Hoje</Text>
@@ -224,7 +294,10 @@ export default function Gastos() {
                 return (
                   <View
                     key={item.id}
-                    style={[styles.recentRow, !isLast && styles.recentRowBorder]}
+                    style={[
+                      styles.recentRow,
+                      !isLast && styles.recentRowBorder,
+                    ]}
                   >
                     <View
                       style={[
@@ -246,16 +319,41 @@ export default function Gastos() {
                         {TYPE_LABELS[item.type]}
                         {item.description ? ` • ${item.description}` : ''}
                       </Text>
+                      <Text
+                        style={[
+                          styles.recentAmount,
+                          !isOutflow && styles.recentAmountPositive,
+                        ]}
+                      >
+                        {isOutflow ? '-' : '+'}{item.amount.toLocaleString('pt-AO')} Kz
+                      </Text>
                     </View>
 
-                    <Text
-                      style={[
-                        styles.recentAmount,
-                        !isOutflow && styles.recentAmountPositive,
-                      ]}
-                    >
-                      {isOutflow ? '-' : '+'}{item.amount.toLocaleString('pt-AO')} Kz
-                    </Text>
+                    {/* Botões de Ação Inline (Editar e Eliminar) */}
+                    <View style={styles.inlineActionRow}>
+                      <Pressable
+                        style={({ pressed }) => [
+                          styles.actionIconBtn,
+                          pressed && styles.btnPressed,
+                        ]}
+                        onPress={() => handleEditExpense(item)}
+                        hitSlop={8}
+                      >
+                        <Pencil size={16} color={theme.colors.primary} />
+                      </Pressable>
+
+                      <Pressable
+                        style={({ pressed }) => [
+                          styles.actionIconBtn,
+                          styles.deleteIconBtn,
+                          pressed && styles.btnPressed,
+                        ]}
+                        onPress={() => handleDeleteExpense(item)}
+                        hitSlop={8}
+                      >
+                        <Trash2 size={16} color={theme.colors.error} />
+                      </Pressable>
+                    </View>
                   </View>
                 );
               })}
@@ -272,6 +370,24 @@ export default function Gastos() {
         <Plus size={22} color={theme.colors.onPrimary} />
         <Text style={styles.ctaButtonText}>Registar no Caixa</Text>
       </Pressable>
+
+      {/* Alerta Customizado AppAlertModal */}
+      <AppAlertModal
+        visible={alertConfig.visible}
+        title={alertConfig.title}
+        message={alertConfig.message}
+        type={alertConfig.type}
+        confirmText={alertConfig.confirmText}
+        cancelText={alertConfig.cancelText}
+        showCancel={alertConfig.showCancel}
+        onConfirm={alertConfig.onConfirm}
+        onCancel={() => {
+          setAlertConfig((prev) => ({ ...prev, visible: false }));
+          if (alertConfig.onCancel) {
+            alertConfig.onCancel();
+          }
+        }}
+      />
     </View>
   );
 }
@@ -290,7 +406,7 @@ const styles = StyleSheet.create({
   },
   profileRow: {
     flexDirection: 'row',
-  alignItems: 'center',
+    alignItems: 'center',
     gap: 12,
   },
   headerSubtitle: {
@@ -319,8 +435,6 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     gap: 20,
   },
-
-  /* Capital Card */
   capitalCard: {
     backgroundColor: theme.colors.surfaceContainerLowest ?? '#ffffff',
     borderRadius: 18,
@@ -374,8 +488,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: theme.colors.onSurface,
   },
-
-  /* Sections */
   section: {
     gap: 12,
   },
@@ -399,8 +511,6 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     fontWeight: '500',
   },
-
-  /* Card Total */
   totalCard: {
     backgroundColor: theme.colors.surfaceContainerLowest ?? '#ffffff',
     borderRadius: 18,
@@ -438,7 +548,6 @@ const styles = StyleSheet.create({
     marginTop: 4,
     letterSpacing: -0.5,
   },
-
   splitRow: {
     flexDirection: 'row',
     backgroundColor: theme.colors.surfaceContainerLow ?? '#f8f8fa',
@@ -468,8 +577,6 @@ const styles = StyleSheet.create({
   splitValueCasa: {
     color: theme.colors.tertiary ?? '#e65100',
   },
-
-  /* Summary Grid */
   summaryGrid: {
     flexDirection: 'row',
     gap: 10,
@@ -509,8 +616,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#2e7d32',
   },
-
-  /* Recent List */
   recentListCard: {
     backgroundColor: theme.colors.surfaceContainerLowest ?? '#ffffff',
     borderRadius: 16,
@@ -521,8 +626,8 @@ const styles = StyleSheet.create({
   recentRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    padding: 14,
+    gap: 10,
+    padding: 12,
   },
   recentRowBorder: {
     borderBottomWidth: 1,
@@ -546,24 +651,39 @@ const styles = StyleSheet.create({
   },
   recentLabel: {
     color: theme.colors.onSurface,
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
   },
   recentMeta: {
     color: theme.colors.onSurfaceVariant,
-    fontSize: 12,
-    marginTop: 2,
+    fontSize: 11,
+    marginTop: 1,
   },
   recentAmount: {
-    color: theme.colors.error,
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '700',
+    marginTop: 2,
+    color: theme.colors.error,
   },
   recentAmountPositive: {
     color: '#2e7d32',
   },
-
-  /* Empty State */
+  inlineActionRow: {
+    flexDirection: 'row',
+    gap: 4,
+    alignItems: 'center',
+  },
+  actionIconBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: theme.colors.surfaceContainerLow ?? '#f2f2f7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deleteIconBtn: {
+    backgroundColor: theme.colors.errorContainer ?? '#ffebee',
+  },
   emptyCard: {
     backgroundColor: theme.colors.surfaceContainerLowest ?? '#ffffff',
     borderRadius: 16,
@@ -586,8 +706,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     paddingHorizontal: 16,
   },
-
-  /* FAB */
   fab: {
     position: 'absolute',
     right: 16,

@@ -2,8 +2,10 @@ import { expenses } from '@/src/db/schema/index';
 import { and, desc, eq, gte, isNull, sql } from 'drizzle-orm';
 import { ExpenseType } from '../constants/expense-categories';
 import { BaseRepository } from './base.repository';
+import { enqueueSync } from './sync-queue.helper';
 
 type NewExpense = { type: 'gasto' | 'extra' | 'retirada_pessoal'; category: string; description?: string; amount: number; };
+type UpdateExpense = Partial<NewExpense>;
 
 export class ExpenseRepository extends BaseRepository<typeof expenses> {
   protected table = expenses;
@@ -11,6 +13,32 @@ export class ExpenseRepository extends BaseRepository<typeof expenses> {
 
   create(data: NewExpense) {
     return this.insert(data);
+  }
+
+  async findById(id: string) {
+    const [record] = await this.db
+      .select()
+      .from(expenses)
+      .where(and(eq(expenses.id, id), isNull(expenses.deletedAt)));
+    return record ?? null;
+  }
+
+  async update(id: string, data: UpdateExpense) {
+    await this.db
+      .update(expenses)
+      .set({ ...data, syncedAt: null }) // Marca para ressincronizar se necessário
+      .where(eq(expenses.id, id));
+
+    await enqueueSync(this.db, this.tableName, id, 'update', data);
+  }
+
+  async delete(id: string) {
+    await this.db
+      .update(expenses)
+      .set({ deletedAt: new Date(), syncedAt: null })
+      .where(eq(expenses.id, id));
+
+    await enqueueSync(this.db, this.tableName, id, 'delete', { id });
   }
 
   async findAll() {

@@ -10,8 +10,7 @@ import { InventoryRepository } from '@/src/repositories/inventory.repository';
 import { ProductSupplierRepository } from '@/src/repositories/product-supplier.repository';
 import { ProductRepository } from '@/src/repositories/product.repository';
 import { getSettingValue } from '@/src/repositories/settings.repository';
-import { parseQuantityFromVoice } from '@/src/services/voice-command.service';
-import { isValidAngolaPhone } from '@/src/utils/validation';
+import { isValidAngolaPhone, isValidProductName } from '@/src/utils/validation';
 import * as Print from 'expo-print';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as Sharing from 'expo-sharing';
@@ -80,7 +79,6 @@ export default function ProdutoDetalhe() {
   const [allSuppliers, setAllSuppliers] = useState<Supplier[]>([]);
   const [showSupplierPicker, setShowSupplierPicker] = useState(false);
   
-  // Alterado para inicializar com ''
   const [reasonCategory, setReasonCategory] = useState<string>('');
   
   const [unitCost, setUnitCost] = useState('');
@@ -98,7 +96,6 @@ export default function ProdutoDetalhe() {
   const [showPurchaseReceiptPrompt, setShowPurchaseReceiptPrompt] = useState(false);
   const [generatingReceipt, setGeneratingReceipt] = useState(false);
 
-  // Estado para o alerta customizado
   const [alertConfig, setAlertConfig] = useState<AlertConfig>({
     visible: false,
     title: '',
@@ -135,7 +132,14 @@ export default function ProdutoDetalhe() {
   const selectedSupplierForReceipt = suppliers[0] ?? null;
 
   const reasons = modalType === 'entrada' ? ENTRADA_REASONS : SAIDA_REASONS;
-  const phoneError = newSupplierPhone.length > 0 && !isValidAngolaPhone(newSupplierPhone);
+
+  // Validações estritas para o fornecedor:
+  const supplierNameError = newSupplierName.trim().length > 0 && !isValidProductName(newSupplierName);
+  
+  // Telefone deve ter exatamente 9 dígitos e começar por 9 (usando a tua função de validação ou regra rigorosa)
+  const cleanPhone = newSupplierPhone.replace(/\D/g, '');
+  const phoneError = cleanPhone.length > 0 && (!isValidAngolaPhone(cleanPhone) || cleanPhone.length !== 9 || !cleanPhone.startsWith('9'));
+
   const calculatedUnitCost =
     Number(totalQuantityReceived) > 0 && Number(totalPaid) > 0
       ? Number(totalPaid) / Number(totalQuantityReceived)
@@ -147,7 +151,6 @@ export default function ProdutoDetalhe() {
     }, [id])
   );
 
-  // Reseta a categoria de motivo para string vazia ao alterar o modalType
   useEffect(() => {
     setReasonCategory('');
     setUnitCost('');
@@ -190,14 +193,14 @@ export default function ProdutoDetalhe() {
   }
 
   async function handleCreateAndLinkSupplier() {
-    if (!newSupplierName.trim() || creatingSupplier || phoneError) return;
+    if (!newSupplierName.trim() || supplierNameError || creatingSupplier || phoneError) return;
     setCreatingSupplier(true);
 
     try {
       const supplierId = await customerRepo.create({
         type: 'fornecedor',
         name: newSupplierName.trim(),
-        phone: newSupplierPhone.length > 0 ? newSupplierPhone.replace(/\D/g, '') : undefined,
+        phone: cleanPhone,
       });
 
       await productSupplierRepo.link(id, supplierId);
@@ -223,17 +226,6 @@ export default function ProdutoDetalhe() {
   async function handleUnlinkSupplier(supplierId: string) {
     await productSupplierRepo.unlink(id, supplierId);
     load();
-  }
-
-  function handleVoiceAmount(setter: (v: string) => void) {
-    return (text: string) => {
-      const quantity = parseQuantityFromVoice(text);
-      if (quantity === null) {
-        showAlert('Não percebi', `Não consegui entender um número em "${text}". Escreve o valor.`, 'warning');
-        return;
-      }
-      setter(String(quantity));
-    };
   }
 
   async function confirmMovement() {
@@ -278,7 +270,6 @@ export default function ProdutoDetalhe() {
       setShowPurchaseReceiptPrompt(true);
     }
 
-    // Reset aos campos do formulário
     setAmount('');
     setReasonCategory('');
     setUnitCost('');
@@ -451,7 +442,7 @@ export default function ProdutoDetalhe() {
             }}
           >
             <Plus color={theme.colors.onPrimary} size={20} />
-            <Text style={styles.actionTextEntrada}>Registar Entrada</Text>
+            <Text style={styles.actionTextEntrada}>Adicionar Stock</Text>
           </Pressable>
 
           <Pressable
@@ -462,7 +453,7 @@ export default function ProdutoDetalhe() {
             }}
           >
             <Minus color={theme.colors.onPrimaryContainer} size={20} />
-            <Text style={styles.actionTextSaida}>Registar Saída</Text>
+            <Text style={styles.actionTextSaida}>Retirar do Stock</Text>
           </Pressable>
         </View>
 
@@ -607,11 +598,11 @@ export default function ProdutoDetalhe() {
                       <>
                         <TextInput
                           style={styles.modalInput}
-                          keyboardType="numeric"
+                          keyboardType="number-pad"
                           placeholder="Ex: 72"
                           placeholderTextColor={theme.colors.outline}
                           value={totalQuantityReceived}
-                          onChangeText={setTotalQuantityReceived}
+                          onChangeText={(t) => setTotalQuantityReceived(t.replace(/[^0-9]/g, ''))}
                         />
                         <Pressable style={styles.helperToggle} onPress={() => setShowHelper(true)}>
                           <Calculator size={16} color={theme.colors.primary} />
@@ -629,21 +620,21 @@ export default function ProdutoDetalhe() {
                         <View style={styles.helperRow}>
                           <TextInput
                             style={[styles.modalInput, styles.helperInput]}
-                            keyboardType="numeric"
+                            keyboardType="number-pad"
                             placeholder="Nº de embalagens"
                             placeholderTextColor={theme.colors.outline}
                             value={helperPackages}
-                            onChangeText={setHelperPackages}
+                            onChangeText={(t) => setHelperPackages(t.replace(/[^0-9]/g, ''))}
                             autoFocus
                           />
                           <Text style={styles.helperTimes}>×</Text>
                           <TextInput
                             style={[styles.modalInput, styles.helperInput]}
-                            keyboardType="numeric"
+                            keyboardType="number-pad"
                             placeholder={`${getUnitSuffix(product.unit, 2)} cada`}
                             placeholderTextColor={theme.colors.outline}
                             value={helperUnitsEach}
-                            onChangeText={setHelperUnitsEach}
+                            onChangeText={(t) => setHelperUnitsEach(t.replace(/[^0-9]/g, ''))}
                           />
                         </View>
 
@@ -682,19 +673,43 @@ export default function ProdutoDetalhe() {
                     <Text style={styles.modalLabel}>Quanto pagaste no total? (Kz)</Text>
                     <TextInput
                       style={styles.modalInput}
-                      keyboardType="numeric"
+                      keyboardType="number-pad"
                       placeholder="Ex: 15000"
                       placeholderTextColor={theme.colors.outline}
                       value={totalPaid}
-                      onChangeText={setTotalPaid}
+                      onChangeText={(t) => setTotalPaid(t.replace(/[^0-9]/g, ''))}
                     />
 
                     {calculatedUnitCost > 0 && (
                       <View style={styles.resultHighlight}>
-                        <Text style={styles.modalHint}>
-                          Custo por {getUnitSuffix(product.unit, 1)}:{' '}
-                          {calculatedUnitCost.toLocaleString('pt-AO')} Kz
-                        </Text>
+                        <View style={styles.comparisonRow}>
+                          <Text style={styles.comparisonLabel}>Custo un.:</Text>
+                          <Text style={styles.comparisonValue}>
+                            {calculatedUnitCost.toLocaleString('pt-AO')} Kz
+                          </Text>
+                        </View>
+
+                        <View style={styles.comparisonRow}>
+                          <Text style={styles.comparisonLabel}>Preço de venda:</Text>
+                          <Text style={styles.comparisonValue}>
+                            {product.salePrice.toLocaleString('pt-AO')} Kz
+                          </Text>
+                        </View>
+
+                        <View style={styles.divider} />
+
+                        <View style={styles.comparisonRow}>
+                          <Text style={styles.profitLabel}>Ganho por {getUnitSuffix(product.unit, 1)}:</Text>
+                          <Text
+                            style={[
+                              styles.profitValue,
+                              product.salePrice - calculatedUnitCost < 0 && styles.negativeProfit,
+                            ]}
+                          >
+                            {product.salePrice - calculatedUnitCost >= 0 ? '+' : ''}
+                            {(product.salePrice - calculatedUnitCost).toLocaleString('pt-AO')} Kz
+                          </Text>
+                        </View>
                       </View>
                     )}
                   </>
@@ -706,13 +721,12 @@ export default function ProdutoDetalhe() {
                     <View style={styles.inputWithMic}>
                       <TextInput
                         style={[styles.modalInput, styles.inputFlex]}
-                        keyboardType="numeric"
+                        keyboardType="number-pad"
                         placeholder="0"
                         placeholderTextColor={theme.colors.outline}
                         value={amount}
-                        onChangeText={setAmount}
+                        onChangeText={(t) => setAmount(t.replace(/[^0-9]/g, ''))}
                       />
-                      {/* <VoiceInputButton onResult={handleVoiceAmount(setAmount)} size={44} /> */}
                     </View>
                   </>
                 ) : null}
@@ -789,26 +803,42 @@ export default function ProdutoDetalhe() {
                   <View style={styles.newSupplierForm}>
                     <Text style={styles.modalLabel}>Nome do fornecedor</Text>
                     <TextInput
-                      style={styles.modalInput}
+                      style={[styles.modalInput, supplierNameError && styles.inputError]}
                       placeholder="Ex: João, Mercado do Kikolo"
                       placeholderTextColor={theme.colors.outline}
                       value={newSupplierName}
-                      onChangeText={setNewSupplierName}
+                      onChangeText={(t) => {
+                        // Garante que o nome começa por letras
+                        const clean = t.replace(/^[^a-zA-ZÀ-ÿ]+/, '');
+                        setNewSupplierName(clean);
+                      }}
                       autoFocus
                     />
+                    {supplierNameError && (
+                      <Text style={{ color: theme.colors.error, fontSize: 12 }}>
+                        O nome deve começar com letras e não pode conter apenas números.
+                      </Text>
+                    )}
 
-                    <Text style={styles.modalLabel}>Telefone (opcional)</Text>
+                    <Text style={styles.modalLabel}>Telefone</Text>
                     <TextInput
-                      style={styles.modalInput}
+                      style={[styles.modalInput, phoneError && styles.inputError]}
                       placeholder="9XX XXX XXX"
                       placeholderTextColor={theme.colors.outline}
-                      keyboardType="phone-pad"
+                      keyboardType="number-pad"
+                      maxLength={9}
                       value={newSupplierPhone}
-                      onChangeText={setNewSupplierPhone}
+                      onChangeText={(t) => {
+                        // Apenas números, máximo 9 dígitos começando por 9
+                        const numeric = t.replace(/[^0-9]/g, '');
+                        if (numeric.length === 0 || numeric.startsWith('9')) {
+                          setNewSupplierPhone(numeric.slice(0, 9));
+                        }
+                      }}
                     />
                     {phoneError && (
-                      <Text style={{ color: theme.colors.error }}>
-                        Verificar o número de telefone
+                      <Text style={{ color: theme.colors.error, fontSize: 12 }}>
+                        O telefone deve começar com 9 e ter exatamente 9 dígitos.
                       </Text>
                     )}
 
@@ -822,11 +852,11 @@ export default function ProdutoDetalhe() {
                       <Pressable
                         style={[
                           styles.modalConfirm,
-                          (!newSupplierName.trim() || creatingSupplier || phoneError) &&
+                          (!newSupplierName.trim() || supplierNameError || creatingSupplier || phoneError || cleanPhone.length !== 9) &&
                             styles.modalConfirmDisabled,
                         ]}
                         onPress={handleCreateAndLinkSupplier}
-                        disabled={!newSupplierName.trim() || creatingSupplier || phoneError}
+                        disabled={!newSupplierName.trim() || supplierNameError || creatingSupplier || phoneError || cleanPhone.length !== 9}
                       >
                         <Text style={styles.modalConfirmText}>
                           {creatingSupplier ? 'A criar...' : 'Criar e Vincular'}
@@ -920,17 +950,16 @@ export default function ProdutoDetalhe() {
       </Modal>
 
       {/* Alerta Customizado AppAlertModal */}
-     
       <AppAlertModal
-    visible={alertConfig.visible}
-    title={alertConfig.title}
-    message={alertConfig.message}
-    type={alertConfig.type}
-    confirmText={alertConfig.confirmText}
-    showCancel={alertConfig.showCancel}
-    onConfirm={alertConfig.onConfirm ?? (() => setAlertConfig((prev) => ({ ...prev, visible: false })))}
-    onCancel={alertConfig.onCancel ?? (() => setAlertConfig((prev) => ({ ...prev, visible: false })))}
-  />
+        visible={alertConfig.visible}
+        title={alertConfig.title}
+        message={alertConfig.message}
+        type={alertConfig.type}
+        confirmText={alertConfig.confirmText}
+        showCancel={alertConfig.showCancel}
+        onConfirm={alertConfig.onConfirm ?? (() => setAlertConfig((prev) => ({ ...prev, visible: false })))}
+        onCancel={alertConfig.onCancel ?? (() => setAlertConfig((prev) => ({ ...prev, visible: false })))}
+      />
     </View>
   );
 }
@@ -1219,6 +1248,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.colors.outlineVariant,
   },
+  inputError: {
+    borderColor: theme.colors.error,
+  },
   inputWithMic: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1295,11 +1327,6 @@ const styles = StyleSheet.create({
     ...theme.typography.bodyMd,
     color: theme.colors.onSurfaceVariant,
     fontSize: 12,
-  },
-  resultHighlight: {
-    backgroundColor: theme.colors.surfaceContainerLow,
-    padding: 10,
-    borderRadius: theme.rounded.sm,
   },
   modalHint: {
     ...theme.typography.labelBold,
@@ -1482,5 +1509,48 @@ const styles = StyleSheet.create({
   receiptPrimaryText: {
     ...theme.typography.labelBold,
     color: theme.colors.onPrimary,
+  },
+  resultHighlight: {
+    backgroundColor: theme.colors.surfaceContainerLow,
+    borderRadius: theme.rounded.default,
+    padding: 12,
+    marginTop: 12,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+    gap: 6,
+  },
+  comparisonRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  comparisonLabel: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 13,
+  },
+  comparisonValue: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onBackground,
+    fontSize: 13,
+  },
+  divider: {
+    height: 1,
+    backgroundColor: theme.colors.outlineVariant,
+    marginVertical: 2,
+  },
+  profitLabel: {
+    ...theme.typography.labelBold,
+    color: theme.colors.onBackground,
+    fontSize: 13,
+  },
+  profitValue: {
+    ...theme.typography.labelBold,
+    color: '#2e7d32',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  negativeProfit: {
+    color: theme.colors.error,
   },
 });

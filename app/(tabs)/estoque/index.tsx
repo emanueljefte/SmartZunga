@@ -7,6 +7,7 @@ import {
   Phone,
   Plus,
   Search,
+  TrendingDown,
   TrendingUp,
   X,
 } from 'lucide-react-native';
@@ -26,9 +27,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { CallSupplierModal } from '@/src/components/CallSupplierModal';
 import { Skeleton } from '@/src/components/Skeleton';
 import { SkeletonList } from '@/src/components/SkeletonList';
+import { VoiceInputButton } from '@/src/components/VoiceInputButton';
 import { db } from '@/src/db/client';
 import { getAllCategories } from '@/src/repositories/product-category.repository';
 import { ProductRepository } from '@/src/repositories/product.repository';
+import { ParsedVoiceResult } from '@/src/services/voice-processing.service';
 
 type ProductWithStock = {
   id: string;
@@ -66,8 +69,19 @@ export default function Estoque() {
       ])
         .then(([allProducts, allCategories]) => {
           if (cancelled) return;
+
+          // Ordenação: Move "Outro" / "Outros" para o final da lista de categorias
+          const sortedCategories = [...allCategories].sort((a, b) => {
+            const isAOther = /^outro(s)?$/i.test(a.name.trim());
+            const isBOther = /^outro(s)?$/i.test(b.name.trim());
+
+            if (isAOther) return 1;
+            if (isBOther) return -1;
+            return a.name.localeCompare(b.name, 'pt');
+          });
+
           setProducts(allProducts);
-          setCategories(allCategories);
+          setCategories(sortedCategories);
           setLoading(false);
         })
         .catch(() => {
@@ -83,6 +97,24 @@ export default function Estoque() {
   const handleSelectCategory = (categoryId: string) => {
     setSelectedCategory(categoryId);
     setSearch('');
+  };
+
+  /**
+   * Handler do VoiceInputButton: aceita string direta ou objeto ParsedVoiceResult
+   */
+  const handleVoiceResult = (val: string | ParsedVoiceResult | null) => {
+    if (!val) return;
+
+    if (typeof val === 'string') {
+      setSearch(val);
+    } else if (val.item) {
+      setSearch(val.item);
+    } else if (val.rawText) {
+      setSearch(val.rawText);
+    }
+
+    // Ao pesquisar por voz, reseta o filtro para pesquisar em todas as categorias
+    setSelectedCategory('todos');
   };
 
   const cleanSearch = search.trim();
@@ -218,7 +250,7 @@ export default function Estoque() {
               </Pressable>
             )}
           </View>
-          {/* <VoiceInputButton onResult={setSearch} size={44} /> */}
+          <VoiceInputButton onResult={handleVoiceResult} size={44} />
         </View>
 
         {/* Filtro de Categorias Horizontal */}
@@ -321,12 +353,23 @@ export default function Estoque() {
                       </Text>
 
                       {profit !== null ? (
-                        <View style={styles.profitBadge}>
-                          <TrendingUp size={11} color="#2e7d32" />
-                          <Text style={styles.profitText}>
-                            Ganho: +{profit.toLocaleString('pt-AO')} Kz
-                          </Text>
-                        </View>
+                        profit >= 0 ? (
+                          // Ganho (Lucro)
+                          <View style={styles.profitBadge}>
+                            <TrendingUp size={11} color="#2e7d32" />
+                            <Text style={styles.profitText}>
+                              Ganho: +{profit.toLocaleString('pt-AO')} Kz
+                            </Text>
+                          </View>
+                        ) : (
+                          // Prejuízo (Perda)
+                          <View style={styles.lossBadge}>
+                            <TrendingDown size={11} color={theme.colors.error} />
+                            <Text style={styles.lossText}>
+                              Prejuízo: {profit.toLocaleString('pt-AO')} Kz
+                            </Text>
+                          </View>
+                        )
                       ) : (
                         <View style={styles.noCostTag}>
                           <AlertCircle size={10} color={theme.colors.tertiary} />
@@ -726,5 +769,19 @@ const styles = StyleSheet.create({
   pressedFab: {
     opacity: 0.85,
     transform: [{ scale: 0.98 }],
+  },
+  lossBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.errorContainer ?? 'rgba(228, 87, 46, 0.12)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    gap: 3,
+  },
+  lossText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: theme.colors.error,
   },
 });

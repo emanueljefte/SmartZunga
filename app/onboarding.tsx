@@ -27,44 +27,52 @@ export default function Onboarding() {
   const [businessName, setBusinessName] = useState('');
   const [ownerName, setOwnerName] = useState('');
   const [saving, setSaving] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
+  const [businessError, setBusinessError] = useState('');
+  const [ownerError, setOwnerError] = useState('');
 
-  // Regex estrita permitindo apenas letras (incluindo acentuação em português) e espaços/apóstrofos
-  const nameRegex = /^[A-Za-zÀ-ÖØ-öø-ÿ'\s]*$/;
+  // Regex estrita permitindo apenas letras (com acentuação), espaços e apóstrofos (sem números ou símbolos)
+  const textOnlyRegex = /^[A-Za-zÀ-ÖØ-öø-ÿ'\s]*$/;
 
-  const handleNameChange = (text: string) => {
-    // Remove imediatamente números e símbolos não permitidos enquanto escreve
-    const filteredText = text.replace(/[^A-Za-zÀ-ÖØ-öø-ÿ'\s]/g, '');
-    
-    setOwnerName(filteredText);
+  // Sanitizador genérico: remove tudo o que não seja letra, espaço ou apóstrofo
+  const sanitizeTextInput = (text: string) => {
+    return text.replace(/[^A-Za-zÀ-ÖØ-öø-ÿ'\s]/g, '');
+  };
 
-    const trimmed = filteredText.trim();
+  const handleBusinessNameChange = (text: string) => {
+    const cleaned = sanitizeTextInput(text);
+    setBusinessName(cleaned);
 
-    if (trimmed.length === 0) {
-      setErrorMessage('');
-    } else if (trimmed.length < 2) {
-      setErrorMessage('O nome deve ter pelo menos 2 caracteres.');
+    const trimmed = cleaned.trim();
+    if (trimmed.length > 0 && trimmed.length < 2) {
+      setBusinessError('O nome do negócio deve ter pelo menos 2 caracteres.');
     } else {
-      setErrorMessage('');
+      setBusinessError('');
     }
   };
 
-  const canContinue = businessName.trim().length > 0 && !errorMessage;
+  const handleOwnerNameChange = (text: string) => {
+    const cleaned = sanitizeTextInput(text);
+    setOwnerName(cleaned);
+
+    const trimmed = cleaned.trim();
+    if (trimmed.length > 0 && trimmed.length < 2) {
+      setOwnerError('O nome deve ter pelo menos 2 caracteres.');
+    } else {
+      setOwnerError('');
+    }
+  };
+
+  const canContinue = businessName.trim().length >= 2 && !businessError && !ownerError;
 
   async function handleContinue() {
     if (!canContinue || saving) return;
 
     setSaving(true);
     try {
-      const cleanName = ownerName.trim().replace(/\s+/g, ' ');
+      const cleanBusiness = businessName.trim().replace(/\s+/g, ' ');
+      const cleanOwner = ownerName.trim().replace(/\s+/g, ' ');
 
-      if (cleanName && cleanName.length < 2) {
-        setErrorMessage('Por favor, insere um nome válido.');
-        setSaving(false);
-        return;
-      }
-
-      await saveBusinessInfo(businessName.trim(), cleanName || undefined);
+      await saveBusinessInfo(cleanBusiness, cleanOwner || undefined);
       await setAccountCreatedAt(new Date());
       await completeOnboarding();
       router.replace('/(tabs)');
@@ -100,34 +108,41 @@ export default function Onboarding() {
             <View style={styles.inputGroup}>
               <Text style={styles.label}>Nome do Negócio</Text>
               <TextInput
-                style={styles.input}
+                style={[styles.input, !!businessError && styles.inputError]}
                 placeholder="Ex: Banca da Maria"
                 placeholderTextColor={theme.colors.outline}
                 value={businessName}
-                onChangeText={setBusinessName}
+                onChangeText={handleBusinessNameChange}
+                maxLength={50}
+                autoCapitalize="words"
+                autoCorrect={false}
                 autoFocus
               />
+              {businessError ? (
+                <Text style={styles.errorText}>{businessError}</Text>
+              ) : null}
             </View>
 
             {/* Campo 2: O Teu Nome */}
             <View style={styles.inputGroup}>
               <Text style={styles.label}>O Teu Nome (Não é obrigatório)</Text>
               <TextInput
-                style={[styles.input, !!errorMessage && styles.inputError]}
+                style={[styles.input, !!ownerError && styles.inputError]}
                 placeholder="Como gostas de ser chamada?"
                 placeholderTextColor={theme.colors.outline}
                 value={ownerName}
-                onChangeText={handleNameChange}
+                onChangeText={handleOwnerNameChange}
                 maxLength={50}
                 autoCapitalize="words"
+                autoCorrect={false}
               />
-              {errorMessage ? (
-                <Text style={styles.errorText}>{errorMessage}</Text>
+              {ownerError ? (
+                <Text style={styles.errorText}>{ownerError}</Text>
               ) : null}
             </View>
           </View>
 
-          {/* Botão de Ação Inferior (Fat-Finger Friendly - 56px) */}
+          {/* Botão de Ação Inferior */}
           <View style={styles.footer}>
             <Pressable
               style={({ pressed }) => [
@@ -179,7 +194,7 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: theme.rounded.full,
-    backgroundColor: theme.colors.primary,
+    backgroundColor: theme.colors.secondary,
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: theme.spacing.stackMd,

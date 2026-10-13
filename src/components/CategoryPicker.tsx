@@ -34,6 +34,16 @@ export function CategoryPicker({ categoryId, onChange }: Props) {
     getAllCategories().then(setCategories);
   }, []);
 
+  // Garante que a categoria "Outro" fica sempre em último lugar
+  const sortedCategories = [...categories].sort((a, b) => {
+    const isOutroA = a.name.trim().toLowerCase() === 'outro';
+    const isOutroB = b.name.trim().toLowerCase() === 'outro';
+
+    if (isOutroA) return 1;
+    if (isOutroB) return -1;
+    return a.name.localeCompare(b.name, 'pt');
+  });
+
   const selected = categories.find((c) => c.id === categoryId);
 
   async function handleCreate() {
@@ -65,10 +75,15 @@ export function CategoryPicker({ categoryId, onChange }: Props) {
             behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           >
             <Pressable style={styles.overlay} onPress={() => setShowPicker(false)}>
-              <Pressable style={[styles.box, { paddingBottom: insets.bottom + 20 }]} onPress={(e) => e.stopPropagation()}>
+              <Pressable
+                style={[styles.box, { paddingBottom: insets.bottom + 20 }]}
+                onPress={(e) => e.stopPropagation()}
+              >
                 {!showNewForm ? (
                   <>
                     <Text style={styles.title}>Categoria</Text>
+                    
+                    {/* Opção Sem Categoria (Limpa a seleção) */}
                     <Pressable
                       style={styles.row}
                       onPress={() => {
@@ -79,9 +94,11 @@ export function CategoryPicker({ categoryId, onChange }: Props) {
                       <Text style={styles.rowText}>Sem categoria</Text>
                       {!categoryId && <Check size={18} color={theme.colors.primary} />}
                     </Pressable>
+
+                    {/* Lista das categorias ordenadas ("Outro" por último) */}
                     <FlatList
                       keyboardShouldPersistTaps="handled"
-                      data={categories}
+                      data={sortedCategories}
                       keyExtractor={(item) => item.id}
                       style={{ maxHeight: 280 }}
                       renderItem={({ item }) => (
@@ -99,6 +116,7 @@ export function CategoryPicker({ categoryId, onChange }: Props) {
                         </Pressable>
                       )}
                     />
+
                     <Pressable style={styles.newBtn} onPress={() => setShowNewForm(true)}>
                       <Plus size={16} color={theme.colors.primary} />
                       <Text style={styles.newBtnText}>Criar categoria</Text>

@@ -174,11 +174,43 @@ export async function getSalesProfit(
   refDateParam?: Date
 ) {
   const { period, refDate } = normalizeParams(optionsOrPeriod, refDateParam);
-  const [cashReceived, costOfGoods] = await Promise.all([
+  const { startDate, endDate } = getPeriodRange(period, refDate);
+
+  // 1. Busca o total recebido, o custo das mercadorias e as despesas do negócio em paralelo
+  const [cashReceived, costOfGoods, businessExpenses] = await Promise.all([
     getCashReceived(period, refDate),
     getCostOfGoodsReceived(period, refDate),
+    getBusinessExpensesTotal(startDate, endDate), // 👈 Nova função para somar os gastos do negócio
   ]);
-  return { cashReceived, costOfGoods, salesProfit: cashReceived - costOfGoods };
+
+  // 2. Lucro Líquido = (Recebido - Custo dos Produtos) - Despesas do Negócio (ex: Transporte)
+  const salesProfit = cashReceived - costOfGoods - businessExpenses;
+
+  return { 
+    cashReceived, 
+    costOfGoods, 
+    businessExpenses, 
+    salesProfit: salesProfit
+  };
+}
+
+/**
+ * Soma todas as despesas do negócio (type = 'gasto') dentro do período selecionado
+ */
+async function getBusinessExpensesTotal(startDate: Date, endDate: Date): Promise<number> {
+  const [result] = await db
+    .select({
+      total: sql<number>`COALESCE(SUM(${expenses.amount}), 0)`,
+    })
+    .from(expenses)
+    .where(
+      and(
+        buildDateCondition(expenses.createdAt, startDate, endDate),
+        eq(expenses.type, 'gasto') // 👈 Apenas os gastos do negócio abatem no lucro! Ignora 'retirada_pessoal'
+      )
+    );
+
+  return result?.total ?? 0;
 }
 
 export async function getNetProfit(

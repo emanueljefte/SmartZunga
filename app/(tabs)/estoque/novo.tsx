@@ -29,6 +29,8 @@ import { isValidProductName } from '@/src/utils/validation';
 const productRepo = new ProductRepository(db);
 const inventoryRepo = new InventoryRepository(db);
 
+const MAX_VALUE = 1000000; // 1 Milhão Kz / Unidades limite
+
 const UNITS = [
   { value: 'unidade', label: 'Unidade' },
   { value: 'kg', label: 'Kg' },
@@ -47,25 +49,55 @@ export default function NovoProduto() {
   const [name, setName] = useState('');
   const [unit, setUnit] = useState<(typeof UNITS)[number]['value']>('unidade');
   const [salePrice, setSalePrice] = useState('');
-  const [costPrice, setCostPrice] = useState('');
   const [initialStock, setInitialStock] = useState('');
   const [saving, setSaving] = useState(false);
   const [draftId, setDraftId] = useState(() => randomUUID());
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [categoryId, setCategoryId] = useState<string | null>(null);
 
-  // Sanitização para parsing numérico com suporte a vírgula
+  /**
+   * Formata número inteiro com pontos de milhar (ex: 1500 -> 1.500)
+   */
+  const formatNumberWithDots = (value: string): string => {
+    const raw = value.replace(/[^0-9]/g, '');
+    if (!raw) return '';
+    const numeric = parseInt(raw, 10);
+    if (numeric > MAX_VALUE) {
+      return MAX_VALUE.toLocaleString('pt-PT');
+    }
+    return numeric.toLocaleString('pt-PT');
+  };
+
+  const handlePriceChange = (text: string) => {
+    const formatted = formatNumberWithDots(text);
+    setSalePrice(formatted);
+  };
+
+  const handleStockChange = (text: string) => {
+    const raw = text.replace(/[^0-9]/g, '');
+    if (!raw) {
+      setInitialStock('');
+      return;
+    }
+    const numeric = parseInt(raw, 10);
+    if (numeric > MAX_VALUE) {
+      setInitialStock(MAX_VALUE.toString());
+      return;
+    }
+    setInitialStock(numeric.toString());
+  };
+
   const parseNumericInput = (val: string): number => {
     if (!val) return 0;
-    const sanitized = val.replace(',', '.').trim();
-    const parsed = parseFloat(sanitized);
+    const clean = val.replace(/\./g, '').trim();
+    const parsed = parseInt(clean, 10);
     return isNaN(parsed) ? 0 : parsed;
   };
 
   const parsedSalePrice = parseNumericInput(salePrice);
-  const parsedCostPrice = parseNumericInput(costPrice);
   const parsedStock = parseNumericInput(initialStock);
 
+  // Validação estrita: nome não pode ser vazio, não pode conter apenas números e deve começar por letras/caracteres válidos
   const nameError = name.trim().length > 0 && !isValidProductName(name);
   const canSave =
     name.trim().length > 0 &&
@@ -79,7 +111,6 @@ export default function NovoProduto() {
       setCategoryId(catId ?? null);
       setUnit('unidade');
       setSalePrice('');
-      setCostPrice('');
       setInitialStock('');
       setPhotoUri(null);
       setDraftId(randomUUID());
@@ -95,7 +126,6 @@ export default function NovoProduto() {
         name: name.trim(),
         unit,
         salePrice: parsedSalePrice,
-        costPrice: parsedCostPrice > 0 ? parsedCostPrice : undefined,
         photoUri,
         categoryId,
       });
@@ -129,7 +159,7 @@ export default function NovoProduto() {
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
         >
-          {/* 1. Barra Superior / Header */}
+          {/* Header */}
           <View style={styles.header}>
             <Pressable
               style={({ pressed }) => [styles.backBtn, pressed && styles.pressedState]}
@@ -157,7 +187,7 @@ export default function NovoProduto() {
             keyboardShouldPersistTaps="handled"
             automaticallyAdjustKeyboardInsets={true}
           >
-            {/* 2. Photo Picker Customizado */}
+            {/* Photo Picker */}
             <View style={styles.photoSection}>
               <ProductPhotoPicker
                 productId={draftId}
@@ -169,7 +199,7 @@ export default function NovoProduto() {
               </Text>
             </View>
 
-            {/* 3. Card 1: Identificação do Produto */}
+            {/* Identificação */}
             <View style={styles.cardSection}>
               <View style={styles.cardHeader}>
                 <Tag size={18} color={theme.colors.primary} />
@@ -190,7 +220,7 @@ export default function NovoProduto() {
                 />
                 {nameError && (
                   <Text style={styles.errorText}>
-                    O nome do produto não pode conter apenas números
+                    O nome deve começar com caracteres válidos e não pode conter apenas números.
                   </Text>
                 )}
               </View>
@@ -201,7 +231,7 @@ export default function NovoProduto() {
               </View>
             </View>
 
-            {/* 4. Card 2: Unidade de Medida */}
+            {/* Unidade */}
             <View style={styles.cardSection}>
               <View style={styles.cardHeader}>
                 <Layers size={18} color={theme.colors.primary} />
@@ -240,15 +270,14 @@ export default function NovoProduto() {
               </View>
             </View>
 
-            {/* 5. Card 3: Preços e Custo */}
+            {/* Preço com Formatação de Milhar */}
             <View style={styles.cardSection}>
               <View style={styles.cardHeader}>
                 <Text style={styles.cardCurrencySymbol}>Kz</Text>
-                <Text style={styles.cardTitle}>Preço</Text>
+                <Text style={styles.cardTitle}>Preço (Máx: 1.000.000 Kz)</Text>
               </View>
 
               <View style={styles.priceRowContainer}>
-                {/* Preço de Venda */}
                 <View style={[styles.inputGroup, styles.priceFlex]}>
                   <Text style={styles.label}>
                     {getPriceLabel(unit)} <Text style={styles.required}>*</Text>
@@ -259,36 +288,20 @@ export default function NovoProduto() {
                       style={styles.affixInput}
                       placeholder="0"
                       placeholderTextColor={theme.colors.outline}
-                      keyboardType="decimal-pad"
+                      keyboardType="number-pad"
                       value={salePrice}
-                      onChangeText={setSalePrice}
+                      onChangeText={handlePriceChange}
                     />
                   </View>
                 </View>
-
-                {/* Preço de Custo (Opcional) */}
-                {/* <View style={[styles.inputGroup, styles.priceFlex]}>
-                  <Text style={styles.label}>Preço de Custo</Text>
-                  <View style={styles.affixInputWrapper}>
-                    <Text style={styles.affixText}>Kz</Text>
-                    <TextInput
-                      style={styles.affixInput}
-                      placeholder="Opcional"
-                      placeholderTextColor={theme.colors.outline}
-                      keyboardType="decimal-pad"
-                      value={costPrice}
-                      onChangeText={setCostPrice}
-                    />
-                  </View>
-                </View> */}
               </View>
             </View>
 
-            {/* 6. Card 4: Quantidade em Stock */}
+            {/* Stock Inicial */}
             <View style={styles.cardSection}>
               <View style={styles.cardHeader}>
                 <Package size={18} color={theme.colors.primary} />
-                <Text style={styles.cardTitle}>Stock Inicial</Text>
+                <Text style={styles.cardTitle}>Stock Inicial (Máx: 1.000.000)</Text>
               </View>
 
               <View style={styles.inputGroupNoMargin}>
@@ -301,14 +314,14 @@ export default function NovoProduto() {
                   placeholderTextColor={theme.colors.outline}
                   keyboardType="number-pad"
                   value={initialStock}
-                  onChangeText={setInitialStock}
+                  onChangeText={handleStockChange}
                 />
               </View>
             </View>
           </ScrollView>
 
-          {/* 7. Footer com Safe Area e Botão de Ação */}
-          <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+          {/* Footer */}
+          <View style={styles.footer}>
             <Pressable
               style={({ pressed }) => [
                 styles.saveBtn,
@@ -337,14 +350,8 @@ export default function NovoProduto() {
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: theme.colors.background,
-  },
-  container: {
-    flex: 1,
-    backgroundColor: theme.colors.background,
-  },
+  safeArea: { flex: 1, backgroundColor: theme.colors.background },
+  container: { flex: 1, backgroundColor: theme.colors.background },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -369,14 +376,8 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '700',
   },
-  scrollContent: {
-    paddingHorizontal: 20,
-    paddingTop: 16,
-  },
-  photoSection: {
-    alignItems: 'center',
-    marginBottom: 20,
-  },
+  scrollContent: { paddingHorizontal: 20, paddingTop: 16 },
+  photoSection: { alignItems: 'center', marginBottom: 20 },
   photoHint: {
     ...theme.typography.bodyMd,
     color: theme.colors.onSurfaceVariant,
@@ -412,21 +413,15 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '800',
   },
-  inputGroup: {
-    marginBottom: 16,
-  },
-  inputGroupNoMargin: {
-    marginBottom: 0,
-  },
+  inputGroup: { marginBottom: 16 },
+  inputGroupNoMargin: { marginBottom: 0 },
   label: {
     ...theme.typography.labelBold,
     color: theme.colors.onBackground,
     fontSize: 13,
     marginBottom: 8,
   },
-  required: {
-    color: theme.colors.error,
-  },
+  required: { color: theme.colors.error },
   input: {
     ...theme.typography.bodyLg,
     color: theme.colors.onBackground,
@@ -438,17 +433,9 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.outlineVariant,
     fontSize: 15,
   },
-  inputError: {
-    borderColor: theme.colors.error,
-  },
-  priceRowContainer: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  priceFlex: {
-    flex: 1,
-    marginBottom: 0,
-  },
+  inputError: { borderColor: theme.colors.error },
+  priceRowContainer: { flexDirection: 'row', gap: 12 },
+  priceFlex: { flex: 1, marginBottom: 0 },
   affixInputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -472,12 +459,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     paddingVertical: 0,
   },
-  unitRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 8,
-  },
+  unitRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8 },
   unitChip: {
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -495,9 +477,7 @@ const styles = StyleSheet.create({
     color: theme.colors.onSurfaceVariant,
     fontSize: 13,
   },
-  unitChipTextActive: {
-    color: theme.colors.onPrimaryContainer,
-  },
+  unitChipTextActive: { color: theme.colors.onPrimaryContainer },
   footer: {
     position: 'absolute',
     bottom: 0,
@@ -518,26 +498,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  saveBtnDisabled: {
-    backgroundColor: theme.colors.surfaceContainerHigh,
-  },
-  saveBtnPressed: {
-    opacity: 0.85,
-  },
+  saveBtnDisabled: { backgroundColor: theme.colors.surfaceContainerHigh },
+  saveBtnPressed: { opacity: 0.85 },
   saveBtnText: {
     ...theme.typography.mobileAction,
     color: theme.colors.onPrimary,
     fontSize: 15,
   },
-  saveBtnTextDisabled: {
-    color: theme.colors.outline,
-  },
-  errorText: {
-    color: theme.colors.error,
-    fontSize: 12,
-    marginTop: 4,
-  },
-  pressedState: {
-    opacity: 0.75,
-  },
+  saveBtnTextDisabled: { color: theme.colors.outline },
+  errorText: { color: theme.colors.error, fontSize: 12, marginTop: 4 },
+  pressedState: { opacity: 0.75 },
 });

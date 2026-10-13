@@ -587,7 +587,11 @@ export default function Poupanca() {
                     placeholderTextColor={theme.colors.outline}
                     keyboardType="numeric"
                     value={goalAmount}
-                    onChangeText={setGoalAmount}
+                    onChangeText={(text) => {
+                      // Remove estritamente tudo o que não for número
+                      const cleanDigits = text.replace(/\D/g, '');
+                      setGoalAmount(cleanDigits);
+                    }}
                   />
                 </View>
 

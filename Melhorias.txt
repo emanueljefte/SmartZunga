@@ -2,10 +2,5 @@
 Conta Cloud
 RF35, RF36 e RF37
 
-
-Fatura
--Quando o Modal de stock baixo aparecer, que tenha o returnTo
--Quando a quantidade ultrapassa não alerta mais o stock insuficiente e nem verifica se a quantidade introduzida é superior
-
 ATT: Fotografar produto
 

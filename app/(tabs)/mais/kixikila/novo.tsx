@@ -101,7 +101,6 @@ export default function NovaKixikila() {
           .map((m) => ({ name: m.name.trim(), isMe: m.isMe })),
       });
       router.replace(`/(tabs)/mais/kixikila/${groupId}`);
-      router.back();
     } catch {
       Alert.alert('Erro', 'Não foi possível criar a kixikila.');
       setSaving(false);
@@ -112,9 +111,9 @@ export default function NovaKixikila() {
     <DismissKeyboardView>
       <KeyboardAvoidingView
         style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
-        {/* 1. Header do Ecrã com Safe Area Inset Superior */}
+        {/* 1. Header do Ecrã */}
         <View style={[styles.header, { paddingTop: Math.max(insets.top, 16) }]}>
           <Pressable
             style={({ pressed }) => [styles.backBtn, pressed && styles.btnPressed]}
@@ -130,7 +129,7 @@ export default function NovaKixikila() {
         <ScrollView
           contentContainerStyle={[
             styles.content,
-            { paddingBottom: Math.max(insets.bottom, 20) + 40 },
+            { paddingBottom: Math.max(insets.bottom, 20) + 100 },
           ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
@@ -162,7 +161,7 @@ export default function NovaKixikila() {
               </View>
             </View>
 
-            {/* Input: Valor da Quota */}
+            {/* Input: Valor da Quota (Estreitamente Numérico) */}
             <View style={styles.inputGroup}>
               <Text style={styles.label}>Valor da quota individual</Text>
               <View style={styles.inputWrapper}>
@@ -173,7 +172,10 @@ export default function NovaKixikila() {
                   placeholderTextColor={theme.colors.outline}
                   keyboardType="numeric"
                   value={amount}
-                  onChangeText={setAmount}
+                  onChangeText={(text) => {
+                    const cleanAmount = text.replace(/\D/g, '');
+                    setAmount(cleanAmount);
+                  }}
                 />
               </View>
             </View>
@@ -328,8 +330,10 @@ export default function NovaKixikila() {
               <Text style={styles.addMemberBtnText}>Adicionar Novo Participante</Text>
             </Pressable>
           </View>
+        </ScrollView>
 
-          {/* 4. Ação Principal */}
+        {/* 4. Rodapé Fixo com Botão de Ação (Acessível e Visível com o Teclado) */}
+        <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
           <Pressable
             style={({ pressed }) => [
               styles.saveBtn,
@@ -348,7 +352,7 @@ export default function NovaKixikila() {
               </>
             )}
           </Pressable>
-        </ScrollView>
+        </View>
       </KeyboardAvoidingView>
     </DismissKeyboardView>
   );
@@ -516,6 +520,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: theme.spacing.stackSm,
   },
+  orderControls: { 
+    alignItems: 'center', 
+    gap: 2 
+  },
+  orderArrow: { 
+    width: 24, 
+    height: 20, 
+    alignItems: 'center', 
+    justifyContent: 'center' 
+  },
   orderBadge: {
     width: 36,
     height: 36,
@@ -585,6 +599,18 @@ const styles = StyleSheet.create({
     color: theme.colors.primary,
     fontSize: 14,
   },
+  footer: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    paddingHorizontal: theme.spacing.marginMobile,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.outlineVariant,
+    elevation: 8,
+  },
   saveBtn: {
     height: 56,
     backgroundColor: theme.colors.primary,
@@ -593,8 +619,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     gap: 8,
-    marginTop: theme.spacing.stackLg,
-    elevation: 2,
   },
   saveBtnDisabled: {
     opacity: 0.5,
@@ -605,6 +629,4 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
   },
-  orderControls: { alignItems: 'center', gap: 2 },
-  orderArrow: { width: 24, height: 20, alignItems: 'center', justifyContent: 'center' },
 });

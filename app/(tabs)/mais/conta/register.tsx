@@ -27,7 +27,7 @@ import {
   View,
 } from 'react-native';
 
-const Icon = require('@/assets/images/icon.png')
+const Icon = require('@/assets/images/icon.png');
 
 export default function Register() {
   const [name, setName] = useState('');
@@ -37,11 +37,35 @@ export default function Register() {
   const [showPin, setShowPin] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // Validação: Nome preenchido, Telefone Angolano (9 dígitos), PIN com pelo menos 4 dígitos e PINs correspondentes
+  // Sanitização em tempo real do Nome (apenas letras e espaços)
+  function handleNameChange(text: string) {
+    const cleanLetters = text.replace(/[^A-Za-zÀ-ÖØ-öø-ÿ'\s]/g, '');
+    setName(cleanLetters);
+  }
+
+  // Sanitização do Telefone (apenas números, até 9 dígitos)
+  function handlePhoneChange(text: string) {
+    const cleanDigits = text.replace(/\D/g, '');
+    if (cleanDigits.length > 0 && cleanDigits[0] !== '9') return;
+    setPhone(cleanDigits);
+  }
+
+  // Sanitização do PIN (apenas números)
+  function handlePinChange(text: string) {
+    setPin(text.replace(/\D/g, ''));
+  }
+
+  function handleConfirmPinChange(text: string) {
+    setConfirmPin(text.replace(/\D/g, ''));
+  }
+
+  // Validação: Nome (> 2 letras), Telefone (exatamente 9 dígitos a começar por 9), PIN (mínimo 6 dígitos) e confirmação idêntica
+  const isPhoneValid = phone.length === 9 && phone.startsWith('9');
+  const isPinValid = pin.length >= 6;
   const canSubmit =
-    name.trim().length > 2 &&
-    phone.trim().length >= 9 &&
-    pin.length >= 4 &&
+    name.trim().length >= 2 &&
+    isPhoneValid &&
+    isPinValid &&
     pin === confirmPin;
 
   async function handleRegister() {
@@ -53,7 +77,6 @@ export default function Register() {
     } catch (error) {
       Alert.alert('Erro', 'Não foi possível criar a conta.');
       console.log(error);
-      
       setSaving(false);
     }
   }
@@ -82,7 +105,6 @@ export default function Register() {
           <View style={styles.brandContainer}>
             <View style={styles.logoBadge}>
               <Image source={Icon} style={{ objectFit: 'contain', width: 75 }} />
-              {/* <Store size={36} color={theme.colors.primaryFixedDim} /> */}
             </View>
             <Text style={styles.brandTitle}>SmartZunga</Text>
             <Text style={styles.brandSubtitle}>Crie a sua conta para backup seguro.</Text>
@@ -100,7 +122,7 @@ export default function Register() {
                   placeholder="Ex: Maria Joana"
                   placeholderTextColor={theme.colors.outline}
                   value={name}
-                  onChangeText={setName}
+                  onChangeText={handleNameChange}
                 />
               </View>
             </View>
@@ -118,7 +140,7 @@ export default function Register() {
                   placeholderTextColor={theme.colors.outline}
                   keyboardType="phone-pad"
                   value={phone}
-                  onChangeText={setPhone}
+                  onChangeText={handlePhoneChange}
                   maxLength={9}
                 />
                 <Smartphone size={20} color={theme.colors.outline} style={styles.inputRightIcon} />
@@ -127,18 +149,18 @@ export default function Register() {
 
             {/* Input: Criar PIN */}
             <View style={styles.inputGroup}>
-              <Text style={styles.label}>Criar PIN de Acesso (Mín. 4 dígitos)</Text>
+              <Text style={styles.label}>Criar PIN de Acesso (Mín. 6 dígitos)</Text>
               <View style={styles.inputWrapper}>
                 <Lock size={20} color={theme.colors.outline} style={styles.inputLeftIcon} />
                 <TextInput
                   style={styles.inputPin}
-                  placeholder="• • • •"
+                  placeholder="• • • • • •"
                   placeholderTextColor={theme.colors.outline}
                   keyboardType="number-pad"
                   secureTextEntry={!showPin}
                   value={pin}
-                  onChangeText={setPin}
-                  maxLength={6}
+                  onChangeText={handlePinChange}
+                  maxLength={8}
                 />
                 <Pressable
                   onPress={() => setShowPin(!showPin)}
@@ -152,6 +174,9 @@ export default function Register() {
                   )}
                 </Pressable>
               </View>
+              {pin.length > 0 && pin.length < 6 && (
+                <Text style={styles.errorHintText}>O PIN deve ter pelo menos 6 dígitos.</Text>
+              )}
             </View>
 
             {/* Input: Confirmar PIN */}
@@ -161,16 +186,16 @@ export default function Register() {
                 <Lock size={20} color={theme.colors.outline} style={styles.inputLeftIcon} />
                 <TextInput
                   style={styles.inputPin}
-                  placeholder="• • • •"
+                  placeholder="• • • • • •"
                   placeholderTextColor={theme.colors.outline}
                   keyboardType="number-pad"
                   secureTextEntry={!showPin}
                   value={confirmPin}
-                  onChangeText={setConfirmPin}
-                  maxLength={6}
+                  onChangeText={handleConfirmPinChange}
+                  maxLength={8}
                 />
               </View>
-              {pin.length > 0 && confirmPin.length > 0 && pin !== confirmPin && (
+              {pin.length >= 6 && confirmPin.length > 0 && pin !== confirmPin && (
                 <Text style={styles.errorHintText}>Os PINs introduzidos não coincidem.</Text>
               )}
             </View>
@@ -282,7 +307,7 @@ const styles = StyleSheet.create({
     borderRadius: theme.rounded.md,
     borderWidth: 1,
     borderColor: theme.colors.outlineVariant,
-    height: 56, // Fat-Finger Friendly
+    height: 56,
     paddingHorizontal: theme.spacing.stackMd,
   },
   countryPrefix: {
