@@ -1,10 +1,15 @@
-import { AppAlertModal } from '@/src/components/AppAlertModal';
-import { DismissKeyboardView } from '@/src/components/DismissKeyboardView';
-import { theme } from '@/src/constants/theme';
-import { db } from '@/src/db/client';
-import { SavingsRepository } from '@/src/repositories/savings.repository';
-import { getSettingValue, setSettingValue } from '@/src/repositories/settings.repository';
-import { router, useFocusEffect } from 'expo-router';
+import { AppAlertModal } from "@/src/components/AppAlertModal";
+import { CenteredModal } from "@/src/components/CenteredModal";
+import { theme } from "@/src/constants/theme";
+import { usePullRefresh } from "@/src/hooks/usePullRefresh";
+import Svg, { Circle } from "react-native-svg";
+import { db } from "@/src/db/client";
+import { SavingsRepository } from "@/src/repositories/savings.repository";
+import {
+  getSettingValue,
+  setSettingValue,
+} from "@/src/repositories/settings.repository";
+import { router, useFocusEffect } from "expo-router";
 import {
   ArrowDown,
   ArrowLeft,
@@ -16,29 +21,32 @@ import {
   PlusCircle,
   RefreshCw,
   X,
-} from 'lucide-react-native';
-import { useCallback, useState } from 'react';
+} from "lucide-react-native";
+import { useCallback, useState } from "react";
 import {
   FlatList,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
+  RefreshControl,
   StyleSheet,
   Switch,
   Text,
   TextInput,
-  View,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+  View
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 const savingsRepo = new SavingsRepository(db);
 
-type Goal = { title: string; targetAmount: number; currentAmount: number; percentage: number } | null;
+type Goal = {
+  title: string;
+  targetAmount: number;
+  currentAmount: number;
+  percentage: number;
+} | null;
 
 type Transaction = {
   id: string;
-  type: 'deposito' | 'levantamento';
+  type: "deposito" | "levantamento";
   amount: number;
   reason: string | null;
   auto: boolean;
@@ -49,11 +57,63 @@ type AlertState = {
   visible: boolean;
   title: string;
   message: string;
-  type?: 'info' | 'success' | 'warning' | 'danger';
+  type?: "info" | "success" | "warning" | "danger";
   confirmText?: string;
   cancelText?: string;
   onConfirm?: () => void;
 };
+
+const QUICK_AMOUNTS = [500, 1000, 2000, 5000];
+
+function QuickAmounts({ onPick }: { onPick: (n: number) => void }) {
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
+      {QUICK_AMOUNTS.map((n) => (
+        <Pressable
+          key={n}
+          onPress={() => onPick(n)}
+          style={{
+            paddingHorizontal: 14,
+            paddingVertical: 8,
+            borderRadius: 20,
+            backgroundColor: theme.colors.surfaceContainerHigh,
+          }}
+        >
+          <Text style={{ fontWeight: "700", color: theme.colors.primary }}>
+            +{n.toLocaleString("pt-AO")}
+          </Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+function ProgressRing({ percent, size = 72 }: { percent: number; size?: number }) {
+  const stroke = 8;
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  const p = Math.max(0, Math.min(100, percent));
+  return (
+    <View style={{ width: size, height: size, justifyContent: "center", alignItems: "center" }}>
+      <Svg width={size} height={size} style={{ position: "absolute" }}>
+        <Circle cx={size / 2} cy={size / 2} r={r} stroke={theme.colors.surfaceContainerHigh} strokeWidth={stroke} fill="none" />
+        <Circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          stroke={theme.colors.primary}
+          strokeWidth={stroke}
+          fill="none"
+          strokeLinecap="round"
+          strokeDasharray={`${(c * p) / 100} ${c}`}
+          rotation={-90}
+          origin={`${size / 2}, ${size / 2}`}
+        />
+      </Svg>
+      <Text style={{ fontSize: 16, fontWeight: "800", color: theme.colors.onBackground }}>{p}%</Text>
+    </View>
+  );
+}
 
 export default function Poupanca() {
   const insets = useSafeAreaInsets();
@@ -65,21 +125,21 @@ export default function Poupanca() {
   const [showSettings, setShowSettings] = useState(false);
   const [balance, setBalance] = useState(0);
   const [history, setHistory] = useState<Transaction[]>([]);
-  const [depositAmount, setDepositAmount] = useState('');
-  const [withdrawAmount, setWithdrawAmount] = useState('');
-  const [withdrawReason, setWithdrawReason] = useState('');
-  const [tempPercentage, setTempPercentage] = useState('10');
+  const [depositAmount, setDepositAmount] = useState("");
+  const [withdrawAmount, setWithdrawAmount] = useState("");
+  const [withdrawReason, setWithdrawReason] = useState("");
+  const [tempPercentage, setTempPercentage] = useState("10");
   const [goal, setGoal] = useState<Goal>(null);
   const [showGoalModal, setShowGoalModal] = useState(false);
-  const [goalTitle, setGoalTitle] = useState('');
-  const [goalAmount, setGoalAmount] = useState('');
-  const [businessName, setBusinessName] = useState('SmartZunga');
+  const [goalTitle, setGoalTitle] = useState("");
+  const [goalAmount, setGoalAmount] = useState("");
+  const [businessName, setBusinessName] = useState("SmartZunga");
 
   // Estado centralizado para controlo do AppAlertModal
   const [alertConfig, setAlertConfig] = useState<AlertState>({
     visible: false,
-    title: '',
-    message: '',
+    title: "",
+    message: "",
   });
 
   useFocusEffect(
@@ -89,11 +149,11 @@ export default function Poupanca() {
           checkGoalReachedNotification(freshGoal);
         }
       });
-    }, [])
+    }, []),
   );
 
   async function load() {
-    const biz = await getSettingValue('business_name');
+    const biz = await getSettingValue("business_name");
     if (biz) setBusinessName(biz);
     const [b, h, s, g] = await Promise.all([
       savingsRepo.getBalance(),
@@ -113,22 +173,24 @@ export default function Poupanca() {
     return g;
   }
 
+  const { refreshing, onRefresh } = usePullRefresh(async () => { await load(); });
+
   async function checkGoalReachedNotification(currentGoal?: Goal) {
     const activeGoal = currentGoal ?? goal;
-    const alreadyNotified = await getSettingValue('goal_reached_notified');
-    if (alreadyNotified === 'true' || !activeGoal) return;
+    const alreadyNotified = await getSettingValue("goal_reached_notified");
+    if (alreadyNotified === "true" || !activeGoal) return;
 
     showAlert({
-      title: 'Meta atingida! 🎉',
+      title: "Meta atingida! 🎉",
       message: `Já tens a meta "${activeGoal.title}" completa. A poupança automática vai continuar a acumular, mas não é mais deduzida para esta meta.`,
-      type: 'success',
-      confirmText: 'Entendido',
+      type: "success",
+      confirmText: "Entendido",
     });
 
-    await setSettingValue('goal_reached_notified', 'true');
+    await setSettingValue("goal_reached_notified", "true");
   }
 
-  function showAlert(config: Omit<AlertState, 'visible'>) {
+  function showAlert(config: Omit<AlertState, "visible">) {
     setAlertConfig({
       ...config,
       visible: true,
@@ -142,7 +204,7 @@ export default function Poupanca() {
   async function executeSaveGoal() {
     const amount = Number(goalAmount);
     await savingsRepo.setGoal(goalTitle.trim(), amount);
-    await setSettingValue('goal_reached_notified', 'false');
+    await setSettingValue("goal_reached_notified", "false");
     setShowGoalModal(false);
     await load();
   }
@@ -152,8 +214,8 @@ export default function Poupanca() {
       setGoalTitle(goal.title);
       setGoalAmount(String(goal.targetAmount));
     } else {
-      setGoalTitle('');
-      setGoalAmount('');
+      setGoalTitle("");
+      setGoalAmount("");
     }
     setShowGoalModal(false);
   }
@@ -163,13 +225,16 @@ export default function Poupanca() {
     if (!goalTitle.trim() || amount <= 0) return;
 
     // Se existe meta e ela ainda não foi atingida/cumprida
-    if (goal && (goal.percentage < 100 || goal.currentAmount < goal.targetAmount)) {
+    if (
+      goal &&
+      (goal.percentage < 100 || goal.currentAmount < goal.targetAmount)
+    ) {
       showAlert({
-        title: 'Substituir Meta Existente?',
+        title: "Substituir Meta Existente?",
         message: `A meta anterior ("${goal.title}") ainda não foi cumprida ou o valor acumulado não foi levantado.\n\nAo guardar, o nome e o valor da meta serão sobrescritos. Desejas continuar?`,
-        type: 'warning',
-        confirmText: 'Sobrescrever',
-        cancelText: 'Cancelar',
+        type: "warning",
+        confirmText: "Sobrescrever",
+        cancelText: "Cancelar",
         onConfirm: async () => {
           hideAlert();
           await executeSaveGoal();
@@ -186,16 +251,16 @@ export default function Poupanca() {
     if (amount <= 0) return;
 
     try {
-      await savingsRepo.deposit(amount, 'Depósito Manual');
-      setDepositAmount('');
+      await savingsRepo.deposit(amount, "Depósito Manual");
+      setDepositAmount("");
       setShowDeposit(false);
       await load();
     } catch {
       showAlert({
-        title: 'Erro',
-        message: 'Não foi possível efetuar o depósito.',
-        type: 'danger',
-        confirmText: 'Fechar',
+        title: "Erro",
+        message: "Não foi possível efetuar o depósito.",
+        type: "danger",
+        confirmText: "Fechar",
       });
     }
   }
@@ -206,26 +271,29 @@ export default function Poupanca() {
 
     if (amount > balance) {
       showAlert({
-        title: 'Saldo insuficiente',
-        message: 'Não tens esse valor guardado na poupança.',
-        type: 'warning',
-        confirmText: 'Entendido',
+        title: "Saldo insuficiente",
+        message: "Não tens esse valor guardado na poupança.",
+        type: "warning",
+        confirmText: "Entendido",
       });
       return;
     }
 
     try {
-      await savingsRepo.withdraw(amount, withdrawReason.trim() || 'Levantamento Manual');
-      setWithdrawAmount('');
-      setWithdrawReason('');
+      await savingsRepo.withdraw(
+        amount,
+        withdrawReason.trim() || "Levantamento Manual",
+      );
+      setWithdrawAmount("");
+      setWithdrawReason("");
       setShowWithdraw(false);
       await load();
     } catch {
       showAlert({
-        title: 'Erro',
-        message: 'Não foi possível efetuar o levantamento.',
-        type: 'danger',
-        confirmText: 'Fechar',
+        title: "Erro",
+        message: "Não foi possível efetuar o levantamento.",
+        type: "danger",
+        confirmText: "Fechar",
       });
     }
   }
@@ -237,13 +305,18 @@ export default function Poupanca() {
   }
 
   const isDepositValid = Number(depositAmount) > 0;
-  const isWithdrawValid = Number(withdrawAmount) > 0 && Number(withdrawAmount) <= balance;
+  const isWithdrawValid =
+    Number(withdrawAmount) > 0 && Number(withdrawAmount) <= balance;
 
   return (
     <View style={styles.container}>
       {/* Header com Safe Area Inset Superior */}
       <View style={[styles.header, { paddingTop: Math.max(insets.top, 16) }]}>
-        <Pressable style={styles.backBtn} onPress={() => router.back()} hitSlop={12}>
+        <Pressable
+          style={styles.backBtn}
+          onPress={() => router.back()}
+          hitSlop={12}
+        >
           <ArrowLeft size={22} color={theme.colors.onBackground} />
         </Pressable>
         <Text style={styles.headerTitle}>Poupança</Text>
@@ -251,6 +324,7 @@ export default function Poupanca() {
       </View>
 
       <FlatList
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[theme.colors.primary]} />}
         keyboardShouldPersistTaps="handled"
         data={history}
         keyExtractor={(item) => item.id}
@@ -269,7 +343,7 @@ export default function Poupanca() {
               </View>
 
               <Text style={styles.balanceValue}>
-                {balance.toLocaleString('pt-AO')}{' '}
+                {balance.toLocaleString("pt-AO")}{" "}
                 <Text style={styles.balanceCurrency}>Kz</Text>
               </Text>
 
@@ -331,33 +405,34 @@ export default function Poupanca() {
 
             {/* Card Próximo Objetivo */}
             {goal ? (
-              <Pressable style={styles.cardSection} onPress={() => setShowGoalModal(true)}>
-                <View style={styles.goalHeader}>
-                  <View style={styles.goalLeft}>
-                    <View style={styles.goalIconCircle}>
-                      <Flag size={20} color={theme.colors.tertiary} />
-                    </View>
-                    <Text style={styles.goalTitle}>Meta: {goal.title}</Text>
+              <Pressable
+                style={styles.cardSection}
+                onPress={() => setShowGoalModal(true)}
+              >
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
+                  <ProgressRing percent={goal.percentage} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.goalTitle} numberOfLines={2}>Meta: {goal.title}</Text>
+                    <Text style={styles.goalAmountText}>
+                      {goal.currentAmount.toLocaleString("pt-AO")} de{" "}
+                      {goal.targetAmount.toLocaleString("pt-AO")} Kz
+                    </Text>
                   </View>
-                  <Text style={styles.goalPercentage}>{goal.percentage}%</Text>
                 </View>
-
-                <View style={styles.goalProgressTrack}>
-                  <View style={[styles.goalProgressFill, { width: `${goal.percentage}%` }]} />
-                </View>
-
-                <Text style={styles.goalAmountText}>
-                  {goal.currentAmount.toLocaleString('pt-AO')} de {goal.targetAmount.toLocaleString('pt-AO')} Kz
-                </Text>
               </Pressable>
             ) : (
-              <Pressable style={styles.cardSection} onPress={() => setShowGoalModal(true)}>
+              <Pressable
+                style={styles.cardSection}
+                onPress={() => setShowGoalModal(true)}
+              >
                 <View style={styles.goalHeader}>
                   <View style={styles.goalLeft}>
                     <View style={styles.goalIconCircle}>
                       <Flag size={20} color={theme.colors.tertiary} />
                     </View>
-                    <Text style={styles.goalTitle}>Definir uma meta de poupança</Text>
+                    <Text style={styles.goalTitle}>
+                      Definir uma meta de poupança
+                    </Text>
                   </View>
                 </View>
               </Pressable>
@@ -371,12 +446,12 @@ export default function Poupanca() {
             <View
               style={[
                 styles.historyIconCircle,
-                item.type === 'deposito'
+                item.type === "deposito"
                   ? styles.historyIconDeposit
                   : styles.historyIconWithdraw,
               ]}
             >
-              {item.type === 'deposito' ? (
+              {item.type === "deposito" ? (
                 <ArrowDown size={20} color={theme.colors.primary} />
               ) : (
                 <ArrowUp size={20} color={theme.colors.error} />
@@ -385,15 +460,15 @@ export default function Poupanca() {
 
             <View style={styles.historyInfo}>
               <Text style={styles.historyReason}>
-                {item.type === 'deposito'
-                  ? 'Depósito Automático'
-                  : 'Levantamento Manual'}
+                {item.type === "deposito"
+                  ? "Depósito Automático"
+                  : "Levantamento Manual"}
               </Text>
               <Text style={styles.historyDate}>
                 {item.reason ??
-                  new Date(item.createdAt).toLocaleDateString('pt-AO', {
-                    day: '2-digit',
-                    month: 'short',
+                  new Date(item.createdAt).toLocaleDateString("pt-AO", {
+                    day: "2-digit",
+                    month: "short",
                   })}
               </Text>
             </View>
@@ -401,216 +476,222 @@ export default function Poupanca() {
             <Text
               style={[
                 styles.historyAmount,
-                item.type === 'deposito'
+                item.type === "deposito"
                   ? styles.historyAmountDeposit
                   : styles.historyAmountWithdraw,
               ]}
             >
-              {item.type === 'deposito' ? '+ ' : '- '}
-              {item.amount.toLocaleString('pt-AO')} Kz
+              {item.type === "deposito" ? "+ " : "- "}
+              {item.amount.toLocaleString("pt-AO")} Kz
             </Text>
           </View>
         )}
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
-            <Text style={styles.emptyText}>Ainda sem movimentos na poupança</Text>
+            <Text style={styles.emptyText}>
+              Ainda sem movimentos na poupança
+            </Text>
           </View>
         }
       />
 
       {/* Modal: Depositar */}
-      <Modal visible={showDeposit} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalBox, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Depositar na Poupança</Text>
-              <Pressable onPress={() => setShowDeposit(false)} hitSlop={10}>
-                <X size={20} color={theme.colors.onSurfaceVariant} />
-              </Pressable>
-            </View>
-
-            <View style={styles.modalInputWrapper}>
-              <Text style={styles.modalCurrencyPrefix}>Kz</Text>
-              <TextInput
-                style={styles.modalInputCurrency}
-                placeholder="0"
-                placeholderTextColor={theme.colors.outline}
-                keyboardType="numeric"
-                value={depositAmount}
-                onChangeText={setDepositAmount}
-                autoFocus
-              />
-            </View>
-
-            <Pressable
-              style={[styles.modalPrimaryBtn, !isDepositValid && styles.modalPrimaryBtnDisabled]}
-              onPress={handleDeposit}
-              disabled={!isDepositValid}
-            >
-              <Text style={styles.modalPrimaryBtnText}>Confirmar Depósito</Text>
-            </Pressable>
-          </View>
+      <CenteredModal
+        visible={showDeposit}
+        onClose={() => {
+          setShowDeposit(false);
+        }}
+      >
+        <View style={styles.modalHeader}>
+          <Text style={styles.modalTitle}>Depositar na Poupança</Text>
+          <Pressable onPress={() => setShowDeposit(false)} hitSlop={10}>
+            <X size={20} color={theme.colors.onSurfaceVariant} />
+          </Pressable>
         </View>
-      </Modal>
+
+        <QuickAmounts onPick={(n) => setDepositAmount(String((Number(depositAmount) || 0) + n))} />
+        <View style={styles.modalInputWrapper}>
+          <Text style={styles.modalCurrencyPrefix}>Kz</Text>
+          <TextInput
+            style={styles.modalInputCurrency}
+            placeholder="0"
+            placeholderTextColor={theme.colors.placeholder}
+            keyboardType="numeric"
+            value={depositAmount}
+            onChangeText={setDepositAmount}
+            autoFocus
+          />
+        </View>
+
+        <Pressable
+          style={[
+            styles.modalPrimaryBtn,
+            !isDepositValid && styles.modalPrimaryBtnDisabled,
+          ]}
+          onPress={handleDeposit}
+          disabled={!isDepositValid}
+        >
+          <Text style={styles.modalPrimaryBtnText}>Confirmar Depósito</Text>
+        </Pressable>
+      </CenteredModal>
 
       {/* Modal: Levantamento */}
-      <Modal visible={showWithdraw} transparent animationType="fade">
-        <DismissKeyboardView>
-          <KeyboardAvoidingView
-            style={{ flex: 1 }}
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
-          >
-            <View style={styles.modalOverlay}>
-              <View style={[styles.modalBox, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
-                <View style={styles.modalHeader}>
-                  <Text style={styles.modalTitle}>Levantar da Poupança</Text>
-                  <Pressable onPress={() => setShowWithdraw(false)} hitSlop={10}>
-                    <X size={20} color={theme.colors.onSurfaceVariant} />
-                  </Pressable>
-                </View>
-                <Text style={styles.modalSubtitle}>
-                  Disponível: {balance.toLocaleString('pt-AO')} Kz
-                </Text>
-                <Text style={styles.modalHint}>
-                  Isto não move dinheiro — apenas regista que decidiste usar este valor que tinhas reservado.
-                </Text>
-                <View style={styles.modalInputWrapper}>
-                  <Text style={styles.modalCurrencyPrefix}>Kz</Text>
-                  <TextInput
-                    style={styles.modalInputCurrency}
-                    placeholder="0"
-                    placeholderTextColor={theme.colors.outline}
-                    keyboardType="numeric"
-                    value={withdrawAmount}
-                    onChangeText={setWithdrawAmount}
-                  />
-                </View>
+      <CenteredModal
+        visible={showWithdraw}
+        onClose={() => {
+          setShowWithdraw(false);
+        }}
+      >
+        <View style={styles.modalHeader}>
+          <Text style={styles.modalTitle}>Levantar da Poupança</Text>
+          <Pressable onPress={() => setShowWithdraw(false)} hitSlop={10}>
+            <X size={20} color={theme.colors.onSurfaceVariant} />
+          </Pressable>
+        </View>
+        <Text style={styles.modalSubtitle}>
+          Disponível: {balance.toLocaleString("pt-AO")} Kz
+        </Text>
+        <Text style={styles.modalHint}>
+          Isto não move dinheiro — apenas regista que decidiste usar este valor
+          que tinhas reservado.
+        </Text>
+        <View style={styles.modalInputWrapper}>
+          <Text style={styles.modalCurrencyPrefix}>Kz</Text>
+          <TextInput
+            style={styles.modalInputCurrency}
+            placeholder="0"
+            placeholderTextColor={theme.colors.placeholder}
+            keyboardType="numeric"
+            value={withdrawAmount}
+            onChangeText={setWithdrawAmount}
+          />
+        </View>
 
-                <TextInput
-                  style={styles.modalInputText}
-                  placeholder="Motivo (ex: emergência, remédio)"
-                  placeholderTextColor={theme.colors.outline}
-                  value={withdrawReason}
-                  onChangeText={setWithdrawReason}
-                />
+        <TextInput
+          style={styles.modalInputText}
+          placeholder="Motivo (ex: emergência, remédio)"
+          placeholderTextColor={theme.colors.placeholder}
+          value={withdrawReason}
+          onChangeText={setWithdrawReason}
+        />
 
-                <Pressable
-                  style={[styles.modalPrimaryBtn, !isWithdrawValid && styles.modalPrimaryBtnDisabled]}
-                  onPress={handleWithdraw}
-                  disabled={!isWithdrawValid}
-                >
-                  <Text style={styles.modalPrimaryBtnText}>Confirmar Levantamento</Text>
-                </Pressable>
-              </View>
-            </View>
-          </KeyboardAvoidingView>
-        </DismissKeyboardView>
-      </Modal>
+        <Pressable
+          style={[
+            styles.modalPrimaryBtn,
+            !isWithdrawValid && styles.modalPrimaryBtnDisabled,
+          ]}
+          onPress={handleWithdraw}
+          disabled={!isWithdrawValid}
+        >
+          <Text style={styles.modalPrimaryBtnText}>Confirmar Levantamento</Text>
+        </Pressable>
+      </CenteredModal>
 
       {/* Modal: Definições da Poupança */}
-      <Modal visible={showSettings} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalBox, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Configurar Poupança</Text>
-              <Pressable onPress={() => setShowSettings(false)} hitSlop={10}>
-                <X size={20} color={theme.colors.onSurfaceVariant} />
-              </Pressable>
-            </View>
-
-            <View style={styles.switchModalRow}>
-              <Text style={styles.switchModalLabel}>Reservar automaticamente</Text>
-              <Switch
-                value={settings.enabled}
-                onValueChange={(val) => setSettings((prev) => ({ ...prev, enabled: val }))}
-                trackColor={{ false: theme.colors.surfaceContainerHigh, true: theme.colors.primary }}
-                thumbColor={theme.colors.onPrimary}
-              />
-            </View>
-
-            <Text style={styles.modalSubtitle}>Percentagem a reter de cada venda (%)</Text>
-
-            <TextInput
-              style={styles.modalInputText}
-              keyboardType="numeric"
-              value={tempPercentage}
-              onChangeText={setTempPercentage}
-            />
-
-            <Pressable
-              style={styles.modalPrimaryBtn}
-              onPress={async () => {
-                await handleSaveSettings(settings.enabled);
-                setShowSettings(false);
-              }}
-            >
-              <Text style={styles.modalPrimaryBtnText}>Guardar Alterações</Text>
-            </Pressable>
-          </View>
+      <CenteredModal
+        visible={showSettings}
+        onClose={() => {
+          setShowSettings(false);
+        }}
+      >
+        <View style={styles.modalHeader}>
+          <Text style={styles.modalTitle}>Configurar Poupança</Text>
+          <Pressable onPress={() => setShowSettings(false)} hitSlop={10}>
+            <X size={20} color={theme.colors.onSurfaceVariant} />
+          </Pressable>
         </View>
-      </Modal>
+
+        <View style={styles.switchModalRow}>
+          <Text style={styles.switchModalLabel}>Reservar automaticamente</Text>
+          <Switch
+            value={settings.enabled}
+            onValueChange={(val) =>
+              setSettings((prev) => ({ ...prev, enabled: val }))
+            }
+            trackColor={{
+              false: theme.colors.surfaceContainerHigh,
+              true: theme.colors.primary,
+            }}
+            thumbColor={theme.colors.onPrimary}
+          />
+        </View>
+
+        <Text style={styles.modalSubtitle}>
+          Percentagem a reter de cada venda (%)
+        </Text>
+
+        <TextInput
+          style={styles.modalInputText}
+          keyboardType="numeric"
+          value={tempPercentage}
+          onChangeText={setTempPercentage}
+        />
+
+        <Pressable
+          style={styles.modalPrimaryBtn}
+          onPress={async () => {
+            await handleSaveSettings(settings.enabled);
+            setShowSettings(false);
+          }}
+        >
+          <Text style={styles.modalPrimaryBtnText}>Guardar Alterações</Text>
+        </Pressable>
+      </CenteredModal>
 
       {/* Modal: Definição/Edição de Meta */}
-      <Modal visible={showGoalModal} transparent animationType="fade">
-        <DismissKeyboardView>
-          <KeyboardAvoidingView
-            style={{ flex: 1 }}
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
-          >
-            <View style={styles.modalOverlay}>
-              <View style={[styles.modalBox, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
-                <View style={styles.modalHeader}>
-                  <Text style={styles.modalTitle}>Meta de Poupança</Text>
-                  {/* Chamar handleCloseGoalModal ao em vez de apenas setShowGoalModal(false) */}
-                  <Pressable onPress={handleCloseGoalModal} hitSlop={10}>
-                    <X size={20} color={theme.colors.onSurfaceVariant} />
-                  </Pressable>
-                </View>
+      <CenteredModal
+        visible={showGoalModal}
+        onClose={() => {
+          handleCloseGoalModal();
+        }}
+      >
+        <View style={styles.modalHeader}>
+          <Text style={styles.modalTitle}>Meta de Poupança</Text>
+          {/* Chamar handleCloseGoalModal ao em vez de apenas setShowGoalModal(false) */}
+          <Pressable onPress={handleCloseGoalModal} hitSlop={10}>
+            <X size={20} color={theme.colors.onSurfaceVariant} />
+          </Pressable>
+        </View>
 
-                <Text style={styles.modalSubtitle}>O que estás a poupar para?</Text>
-                <TextInput
-                  style={styles.modalInputText}
-                  placeholder="Ex: Nova Bolsa, Telefone"
-                  placeholderTextColor={theme.colors.outline}
-                  value={goalTitle}
-                  onChangeText={setGoalTitle}
-                />
+        <Text style={styles.modalSubtitle}>O que estás a poupar para?</Text>
+        <TextInput
+          style={styles.modalInputText}
+          placeholder="Ex: Nova Bolsa, Telefone"
+          placeholderTextColor={theme.colors.placeholder}
+          value={goalTitle}
+          onChangeText={setGoalTitle}
+        />
 
-                <Text style={styles.modalSubtitle}>Quanto custa? (Kz)</Text>
-                <View style={styles.modalInputWrapper}>
-                  <Text style={styles.modalCurrencyPrefix}>Kz</Text>
-                  <TextInput
-                    style={styles.modalInputCurrency}
-                    placeholder="0"
-                    placeholderTextColor={theme.colors.outline}
-                    keyboardType="numeric"
-                    value={goalAmount}
-                    onChangeText={(text) => {
-                      // Remove estritamente tudo o que não for número
-                      const cleanDigits = text.replace(/\D/g, '');
-                      setGoalAmount(cleanDigits);
-                    }}
-                  />
-                </View>
+        <Text style={styles.modalSubtitle}>Quanto custa? (Kz)</Text>
+        <View style={styles.modalInputWrapper}>
+          <Text style={styles.modalCurrencyPrefix}>Kz</Text>
+          <TextInput
+            style={styles.modalInputCurrency}
+            placeholder="0"
+            placeholderTextColor={theme.colors.placeholder}
+            keyboardType="numeric"
+            value={goalAmount}
+            onChangeText={(text) => {
+              // Remove estritamente tudo o que não for número
+              const cleanDigits = text.replace(/\D/g, "");
+              setGoalAmount(cleanDigits);
+            }}
+          />
+        </View>
 
-                <Pressable
-                  style={[
-                    styles.modalPrimaryBtn,
-                    (!goalTitle.trim() || Number(goalAmount) <= 0) && styles.modalPrimaryBtnDisabled,
-                  ]}
-                  onPress={handleSaveGoal}
-                  disabled={!goalTitle.trim() || Number(goalAmount) <= 0}
-                >
-                  <Check size={18} color={theme.colors.onPrimary} />
-                  <Text style={styles.modalPrimaryBtnText}>Guardar Meta</Text>
-                </Pressable>
-              </View>
-            </View>
-          </KeyboardAvoidingView>
-        </DismissKeyboardView>
-      </Modal>
+        <Pressable
+          style={[
+            styles.modalPrimaryBtn,
+            (!goalTitle.trim() || Number(goalAmount) <= 0) &&
+              styles.modalPrimaryBtnDisabled,
+          ]}
+          onPress={handleSaveGoal}
+          disabled={!goalTitle.trim() || Number(goalAmount) <= 0}
+        >
+          <Check size={18} color={theme.colors.onPrimary} />
+          <Text style={styles.modalPrimaryBtnText}>Guardar Meta</Text>
+        </Pressable>
+      </CenteredModal>
 
       {/* AppAlertModal Personalizado */}
       <AppAlertModal
@@ -633,9 +714,9 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.background,
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     paddingHorizontal: theme.spacing.marginMobile,
     paddingBottom: theme.spacing.stackMd,
     borderBottomWidth: 1,
@@ -646,14 +727,14 @@ const styles = StyleSheet.create({
     height: 40,
     borderRadius: theme.rounded.full,
     backgroundColor: theme.colors.surfaceContainerLow,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
   },
   headerTitle: {
-    ...theme.typography.headlineLg,
+    fontSize: 16,
+    fontWeight: "700",
     color: theme.colors.onBackground,
-    fontSize: 20,
-    fontWeight: '700',
+    letterSpacing: -0.3,
   },
   listContent: {
     paddingHorizontal: theme.spacing.marginMobile,
@@ -668,8 +749,8 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.stackMd,
   },
   balanceTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 8,
     marginBottom: 4,
   },
@@ -682,36 +763,36 @@ const styles = StyleSheet.create({
     ...theme.typography.headlineLg,
     color: theme.colors.tertiary,
     fontSize: 32,
-    fontWeight: '800',
+    fontWeight: "800",
     marginBottom: theme.spacing.stackLg,
   },
   balanceCurrency: {
     fontSize: 22,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   primaryDepositBtn: {
     height: 52,
     backgroundColor: theme.colors.primary,
     borderRadius: theme.rounded.full,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
     gap: 8,
     marginBottom: theme.spacing.stackSm,
   },
   primaryDepositBtnText: {
     ...theme.typography.mobileAction,
-    color: '#fff',
+    color: "#fff",
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   secondaryWithdrawBtn: {
     height: 48,
     backgroundColor: theme.colors.surfaceContainerLow,
     borderRadius: theme.rounded.full,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
     gap: 8,
     borderWidth: 1,
     borderColor: theme.colors.outlineVariant,
@@ -730,13 +811,13 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.stackMd,
   },
   autoSavingsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
   },
   autoSavingsLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: theme.spacing.stackMd,
     flex: 1,
   },
@@ -745,8 +826,8 @@ const styles = StyleSheet.create({
     height: 44,
     borderRadius: theme.rounded.full,
     backgroundColor: theme.colors.surfaceContainerLow,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
   },
   autoSavingsTextGroup: {
     flex: 1,
@@ -755,11 +836,11 @@ const styles = StyleSheet.create({
     ...theme.typography.headlineMd,
     color: theme.colors.onBackground,
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   subtitleWithEdit: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 6,
     marginTop: 2,
   },
@@ -772,14 +853,14 @@ const styles = StyleSheet.create({
     padding: 2,
   },
   goalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
     marginBottom: theme.spacing.stackSm,
   },
   goalLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: theme.spacing.stackSm,
     flex: 1,
   },
@@ -788,8 +869,8 @@ const styles = StyleSheet.create({
     height: 36,
     borderRadius: theme.rounded.full,
     backgroundColor: theme.colors.surfaceContainerLow,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
   },
   goalTitle: {
     ...theme.typography.labelBold,
@@ -806,10 +887,10 @@ const styles = StyleSheet.create({
     height: 8,
     backgroundColor: theme.colors.surfaceContainerHigh,
     borderRadius: theme.rounded.full,
-    overflow: 'hidden',
+    overflow: "hidden",
   },
   goalProgressFill: {
-    height: '100%',
+    height: "100%",
     backgroundColor: theme.colors.tertiary,
     borderRadius: theme.rounded.full,
   },
@@ -817,13 +898,13 @@ const styles = StyleSheet.create({
     ...theme.typography.headlineLg,
     color: theme.colors.onBackground,
     fontSize: 18,
-    fontWeight: '700',
+    fontWeight: "700",
     marginTop: theme.spacing.stackMd,
     marginBottom: theme.spacing.stackMd,
   },
   historyCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: theme.colors.surfaceContainerLowest,
     borderRadius: theme.rounded.md,
     padding: theme.spacing.stackMd,
@@ -835,8 +916,8 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: theme.rounded.full,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
     marginRight: theme.spacing.stackMd,
   },
   historyIconDeposit: {
@@ -862,7 +943,7 @@ const styles = StyleSheet.create({
   historyAmount: {
     ...theme.typography.headlineMd,
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   historyAmountDeposit: {
     color: theme.colors.primary,
@@ -872,7 +953,7 @@ const styles = StyleSheet.create({
   },
   emptyContainer: {
     paddingVertical: theme.spacing.stackLg,
-    alignItems: 'center',
+    alignItems: "center",
   },
   emptyText: {
     ...theme.typography.bodyMd,
@@ -880,13 +961,13 @@ const styles = StyleSheet.create({
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    justifyContent: 'center',
-    alignItems: 'center',
+    backgroundColor: "rgba(0,0,0,0.6)",
+    justifyContent: "center",
+    alignItems: "center",
     paddingHorizontal: theme.spacing.marginMobile,
   },
   modalBox: {
-    width: '100%',
+    width: "100%",
     backgroundColor: theme.colors.surfaceContainerLowest,
     borderRadius: theme.rounded.lg,
     padding: theme.spacing.stackLg,
@@ -895,15 +976,15 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.outlineVariant,
   },
   modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
   },
   modalTitle: {
     ...theme.typography.headlineMd,
     color: theme.colors.onBackground,
     fontSize: 18,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   modalSubtitle: {
     ...theme.typography.bodyMd,
@@ -911,8 +992,8 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   modalInputWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: theme.colors.surfaceContainerLow,
     borderRadius: theme.rounded.md,
     borderWidth: 1,
@@ -931,8 +1012,8 @@ const styles = StyleSheet.create({
     ...theme.typography.headlineLg,
     color: theme.colors.onBackground,
     fontSize: 18,
-    fontWeight: '700',
-    height: '100%',
+    fontWeight: "700",
+    height: "100%",
   },
   modalInputText: {
     backgroundColor: theme.colors.surfaceContainerLow,
@@ -946,9 +1027,9 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   switchModalRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
   },
   switchModalLabel: {
     ...theme.typography.labelBold,
@@ -956,13 +1037,13 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   modalPrimaryBtn: {
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 6,
     height: 52,
     backgroundColor: theme.colors.primary,
     borderRadius: theme.rounded.full,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
     marginTop: theme.spacing.stackSm,
   },
   modalPrimaryBtnText: {

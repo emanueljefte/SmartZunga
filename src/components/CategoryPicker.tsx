@@ -1,20 +1,16 @@
-import { DismissKeyboardView } from '@/src/components/DismissKeyboardView';
+import { CenteredModal } from '@/src/components/CenteredModal';
 import { theme } from '@/src/constants/theme';
 import { createCustomCategory, getAllCategories } from '@/src/repositories/product-category.repository';
 import { ArrowDown, ArrowUp, Check, Plus } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import {
   FlatList,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 type Category = { id: string; name: string; isFixed: boolean };
 
@@ -24,7 +20,6 @@ type Props = {
 };
 
 export function CategoryPicker({ categoryId, onChange }: Props) {
-  const insets = useSafeAreaInsets();
   const [categories, setCategories] = useState<Category[]>([]);
   const [showPicker, setShowPicker] = useState(false);
   const [showNewForm, setShowNewForm] = useState(false);
@@ -68,18 +63,14 @@ export function CategoryPicker({ categoryId, onChange }: Props) {
         )}
       </Pressable>
 
-      <Modal visible={showPicker} transparent animationType="slide">
-        <DismissKeyboardView>
-          <KeyboardAvoidingView
-            style={{ flex: 1 }}
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          >
-            <Pressable style={styles.overlay} onPress={() => setShowPicker(false)}>
-              <Pressable
-                style={[styles.box, { paddingBottom: insets.bottom + 20 }]}
-                onPress={(e) => e.stopPropagation()}
-              >
-                {!showNewForm ? (
+      <CenteredModal
+        visible={showPicker}
+        onClose={() => {
+          setShowPicker(false);
+          setShowNewForm(false);
+        }}
+      >
+        {!showNewForm ? (
                   <>
                     <Text style={styles.title}>Categoria</Text>
                     
@@ -101,6 +92,7 @@ export function CategoryPicker({ categoryId, onChange }: Props) {
                       data={sortedCategories}
                       keyExtractor={(item) => item.id}
                       style={{ maxHeight: 280 }}
+                      nestedScrollEnabled
                       renderItem={({ item }) => (
                         <Pressable
                           style={styles.row}
@@ -130,7 +122,7 @@ export function CategoryPicker({ categoryId, onChange }: Props) {
                       value={newName}
                       onChangeText={setNewName}
                       placeholder="Ex: Produtos de limpeza"
-                      placeholderTextColor={theme.colors.outline}
+                      placeholderTextColor={theme.colors.placeholder}
                       autoFocus
                       onSubmitEditing={handleCreate}
                       returnKeyType="done"
@@ -155,11 +147,7 @@ export function CategoryPicker({ categoryId, onChange }: Props) {
                     </View>
                   </>
                 )}
-              </Pressable>
-            </Pressable>
-          </KeyboardAvoidingView>
-        </DismissKeyboardView>
-      </Modal>
+      </CenteredModal>
     </View>
   );
 }
@@ -176,18 +164,6 @@ const styles = StyleSheet.create({
     marginBottom: 15,
   },
   selectorText: { color: theme.colors.onSurface, fontSize: 15 },
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'flex-end',
-  },
-  box: {
-    backgroundColor: theme.colors.surfaceContainerLowest,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    padding: 20,
-    maxHeight: '80%',
-  },
   title: { color: theme.colors.onSurface, fontSize: 16, fontWeight: '700', marginBottom: 12 },
   row: {
     flexDirection: 'row',

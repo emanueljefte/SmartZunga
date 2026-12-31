@@ -3,8 +3,8 @@ import { Directory, File, Paths } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import { Camera, Image as ImageIcon, User } from 'lucide-react-native';
 import { useState } from 'react';
-import { Image, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
-import { saveToAppStorage } from '../services/photo.service';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { CenteredModal } from './CenteredModal';
 import { markTrustedSystemTransition } from '../services/security.service';
 
 const profileDir = new Directory(Paths.document, 'profile');
@@ -22,9 +22,9 @@ async function saveProfilePhoto(tempUri: string): Promise<string> {
   return `${destFile.uri}?t=${Date.now()}`;
 }
 
-type Props = { photoUri: string | null; onChange: (uri: string) => void; size?: number };
+type Props = { photoUri: string | null; onChange: (uri: string) => void; size?: number; compact?: boolean };
 
-export function ProfilePhotoPicker({ photoUri, onChange, size = 96 }: Props) {
+export function ProfilePhotoPicker({ photoUri, onChange, size = 96, compact = false }: Props) {
   const [showOptions, setShowOptions] = useState(false);
 
 async function handleTakePhoto() {
@@ -34,8 +34,7 @@ async function handleTakePhoto() {
   if (status !== 'granted') return;
   const result = await ImagePicker.launchCameraAsync({ allowsEditing: true, aspect: [1, 1], quality: 0.5 });
   if (!result.canceled) {
-    const uri = await saveToAppStorage(result.assets[0].uri, photoUri!);
-    onChange(`${uri}?t=${Date.now()}`); // query string força o Image a não usar cache
+    onChange(await saveProfilePhoto(result.assets[0].uri));
   }
 }
 
@@ -56,28 +55,24 @@ async function handleTakePhoto() {
         ) : (
           <User color={theme.colors.outline} size={size * 0.45} />
         )}
-        <View style={styles.badge}>
-          <Camera color={theme.colors.onPrimary} size={14} />
+        <View style={[styles.badge, compact && styles.badgeCompact]}>
+          <Camera color={theme.colors.onPrimary} size={compact ? 9 : 14} />
         </View>
       </Pressable>
 
-      <Modal visible={showOptions} transparent animationType="slide" onRequestClose={() => setShowOptions(false)}>
-        <Pressable style={styles.overlay} onPress={() => setShowOptions(false)}>
-          <Pressable style={styles.sheet} onPress={() => {}}>
-            <Pressable style={styles.option} onPress={handleTakePhoto}>
-              <Camera color={theme.colors.onSurface} size={20} />
-              <Text style={styles.optionText}>Tirar foto</Text>
-            </Pressable>
-            <Pressable style={styles.option} onPress={handlePickGallery}>
-              <ImageIcon color={theme.colors.onSurface} size={20} />
-              <Text style={styles.optionText}>Escolher da galeria</Text>
-            </Pressable>
-            <Pressable style={styles.cancelOption} onPress={() => setShowOptions(false)}>
-              <Text style={styles.cancelText}>Cancelar</Text>
-            </Pressable>
-          </Pressable>
+      <CenteredModal visible={showOptions} onClose={() => setShowOptions(false)}>
+        <Pressable style={styles.option} onPress={handleTakePhoto}>
+          <Camera color={theme.colors.onSurface} size={20} />
+          <Text style={styles.optionText}>Tirar foto</Text>
         </Pressable>
-      </Modal>
+        <Pressable style={styles.option} onPress={handlePickGallery}>
+          <ImageIcon color={theme.colors.onSurface} size={20} />
+          <Text style={styles.optionText}>Escolher da galeria</Text>
+        </Pressable>
+        <Pressable style={styles.cancelOption} onPress={() => setShowOptions(false)}>
+          <Text style={styles.cancelText}>Cancelar</Text>
+        </Pressable>
+      </CenteredModal>
     </View>
   );
 }
@@ -86,8 +81,7 @@ const styles = StyleSheet.create({
   container: { alignItems: 'center' },
   photoBox: { backgroundColor: theme.colors.surfaceContainerLow, alignItems: 'center', justifyContent: 'center' },
   badge: { position: 'absolute', bottom: 0, right: 0, width: 28, height: 28, borderRadius: 14, backgroundColor: theme.colors.primary, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: theme.colors.background },
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end', paddingBottom: theme.spacing.touchTargetMin },
-  sheet: { backgroundColor: theme.colors.surfaceContainerLowest, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20 },
+  badgeCompact: { width: 18, height: 18, borderRadius: 9, borderWidth: 1.5 },
   option: { flexDirection: 'row', gap: 12, alignItems: 'center', paddingVertical: 14 },
   optionText: { color: theme.colors.onSurface, fontSize: 15 },
   cancelOption: { paddingVertical: 14, alignItems: 'center', marginTop: 8 },

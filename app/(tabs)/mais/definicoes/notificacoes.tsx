@@ -25,6 +25,7 @@ const DEFAULT_SETTINGS: NotificationSettings = {
   stockAlert: true,
   kixikilaReminder: true,
   debtReminder: false,
+  batchReminder: true,
 };
 
 export default function Notificacoes() {
@@ -126,13 +127,34 @@ export default function Notificacoes() {
               <View style={styles.textContainer}>
                 <Text style={styles.rowTitle}>Stock Baixo</Text>
                 <Text style={styles.rowSubtitle}>
-                  Aviso no Início quando produto está a acabar
+                  Aviso às 8h quando um produto ou insumo está a acabar
                 </Text>
               </View>
             </View>
             <Switch
               value={settings.stockAlert}
               onValueChange={(v) => handleToggle('stockAlert', v)}
+              trackColor={{
+                false: theme.colors.surfaceContainerHigh,
+                true: theme.colors.primary,
+              }}
+              thumbColor={theme.colors.onPrimary}
+            />
+          </View>
+
+          <View style={styles.divider} />
+
+          <View style={styles.optionRow}>
+            <View style={styles.rowLeft}>
+              <Clock size={20} color={theme.colors.primary} />
+              <View style={styles.textContainer}>
+                <Text style={styles.rowTitle}>Levas abertas</Text>
+                <Text style={styles.rowSubtitle}>De manhã, pergunta se a leva já acabou</Text>
+              </View>
+            </View>
+            <Switch
+              value={settings.batchReminder}
+              onValueChange={(v) => handleToggle('batchReminder', v)}
               trackColor={{
                 false: theme.colors.surfaceContainerHigh,
                 true: theme.colors.primary,

@@ -1,4 +1,5 @@
 import { ProfilePhotoPicker } from '@/src/components/ProfilePhotoPicker';
+import { ScreenHeader } from '@/src/components/ScreenHeader';
 import { theme } from '@/src/constants/theme';
 import { db } from '@/src/db/client';
 import { CustomerRepository } from '@/src/repositories/customer.repository';
@@ -161,22 +162,19 @@ export default function Perfil() {
   return (
     <View style={styles.container}>
       {/* Header com Safe Area Top */}
-      <View style={[styles.header, { paddingTop: Math.max(insets.top, 16) + 4 }]}>
-        <Pressable
-          style={({ pressed }) => [styles.backBtn, pressed && styles.btnPressed]}
-          onPress={() => router.back()}
-          hitSlop={12}
-        >
-          <ArrowLeft size={20} color={theme.colors.onBackground} />
-        </Pressable>
-        <Text style={styles.headerTitle}>Perfil do Negócio</Text>
-        <Pressable
-          style={({ pressed }) => [styles.backBtn, pressed && styles.btnPressed]}
-          onPress={() => router.push('/(tabs)/mais/definicoes/notificacoes')}
-          hitSlop={12}
-        >
-          <Bell size={20} color={theme.colors.onBackground} />
-        </Pressable>
+      <View style={{ paddingTop: insets.top }}>
+        <ScreenHeader
+          title="Perfil do Negócio"
+          right={
+            <Pressable
+              style={({ pressed }) => [styles.backBtn, pressed && styles.btnPressed]}
+              onPress={() => router.push('/(tabs)/mais/definicoes/notificacoes')}
+              hitSlop={12}
+            >
+              <Bell size={20} color={theme.colors.onBackground} />
+            </Pressable>
+          }
+        />
       </View>
 
       <KeyboardAvoidingView
@@ -214,7 +212,7 @@ export default function Perfil() {
               <View style={styles.editForm}>
                 {/* Nome do Negócio */}
                 <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>NOME DO NEGÓCIO</Text>
+                  <Text style={styles.inputLabel}>NOME DO NEGÓCIO<Text style={{ color: theme.colors.error }}> *</Text></Text>
                   <TextInput
                     style={styles.editInput}
                     value={nameInput}
@@ -223,7 +221,7 @@ export default function Perfil() {
                       setNameInput(text.trimStart());
                     }}
                     placeholder="Ex: Cantinho da Maria"
-                    placeholderTextColor={theme.colors.outline}
+                    placeholderTextColor={theme.colors.placeholder}
                     maxLength={40}
                   />
                 </View>
@@ -240,7 +238,7 @@ export default function Perfil() {
                       handleNameChange(cleanLettersOnly);
                     }}
                     placeholder="Ex: Maria Silva"
-                    placeholderTextColor={theme.colors.outline}
+                    placeholderTextColor={theme.colors.placeholder}
                     maxLength={50}
                   />
                   {errorMessage ? <Text style={styles.errorText}>{errorMessage}</Text> : null}
@@ -273,7 +271,7 @@ export default function Perfil() {
                 <View style={styles.statIcon}>
                   <Package size={18} color={theme.colors.primary} />
                 </View>
-                <Text style={styles.statLabel}>Produtos Ativos</Text>
+                <Text style={styles.statLabel}>Produtos Activos</Text>
               </View>
               <Text style={styles.statValue}>{activeProducts}</Text>
             </View>

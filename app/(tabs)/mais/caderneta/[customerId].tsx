@@ -1,8 +1,10 @@
 import { DismissKeyboardView } from '@/src/components/DismissKeyboardView';
+import { CenteredModal } from '@/src/components/CenteredModal';
 import { theme } from '@/src/constants/theme';
 import { db } from '@/src/db/client';
 import { CustomerRepository } from '@/src/repositories/customer.repository';
 import { InvoiceRepository } from '@/src/repositories/invoice.repository';
+import { debtReminderText, openWhatsApp } from '@/src/utils/whatsapp';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
   AlertCircle,
@@ -127,11 +129,26 @@ export default function CadernetaCliente() {
   async function handleSendReminder() {
     if (!customer) return;
     const totalOwed = debts.reduce((sum, d) => sum + (d.total - d.paidAmount), 0);
-    const message = `Olá ${customer.name}, esperemos que esteja tudo bem! Passando para lembrar sobre o saldo pendente de Kz ${totalOwed.toLocaleString(
-      'pt-AO'
-    )} na caderneta. Qualquer dúvida estamos à disposição!`;
-
-    await Share.share({ message });
+    const message = debtReminderText(customer.name, totalOwed);
+    if (!customer.phone) {
+      Alert.alert(
+        'Sem telefone',
+        `${customer.name} não tem telefone guardado. Podes escolher o contacto no WhatsApp ou guardar o número no perfil do cliente.`,
+        [
+          { text: 'Cancelar', style: 'cancel' },
+          {
+            text: 'Escolher contacto',
+            onPress: async () => {
+              const ok = await openWhatsApp(null, message);
+              if (!ok) await Share.share({ message });
+            },
+          },
+        ],
+      );
+      return;
+    }
+    const ok = await openWhatsApp(customer.phone, message);
+    if (!ok) await Share.share({ message });
   }
 
   if (loading || !customer) {
@@ -209,7 +226,7 @@ export default function CadernetaCliente() {
                   onPress={handleSendReminder}
                 >
                   <MessageCircle color={theme.colors.primary} size={16} />
-                  <Text style={styles.reminderBtnText}>Enviar Lembrete</Text>
+                  <Text style={styles.reminderBtnText}>Lembrar no WhatsApp</Text>
                 </Pressable>
               </View>
             </View>
@@ -292,14 +309,7 @@ export default function CadernetaCliente() {
       />
 
       {/* 3. Modal para Registar Abatimento/Pagamento */}
-      <Modal visible={!!payingInvoice} transparent animationType="fade">
-        <DismissKeyboardView>
-          <KeyboardAvoidingView
-            style={{ flex: 1 }}
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          >
-            <View style={styles.modalOverlay}>
-              <View style={styles.modalBox}>
+      <CenteredModal visible={!!payingInvoice} onClose={() => { setPayingInvoice(null); }}>
                 <Text style={styles.modalTitle}>Registar Pagamento</Text>
                 <Text style={styles.modalSubtitle}>
                   Fatura #{payingInvoice?.number} — Falta{' '}
@@ -315,7 +325,7 @@ export default function CadernetaCliente() {
                   <TextInput
                     style={styles.modalInput}
                     placeholder="Valor a receber (Kz)"
-                    placeholderTextColor={theme.colors.outline}
+                    placeholderTextColor={theme.colors.placeholder}
                     keyboardType="numeric"
                     value={amount}
                     onChangeText={(text) => {
@@ -358,11 +368,7 @@ export default function CadernetaCliente() {
                     </Text>
                   </Pressable>
                 </View>
-              </View>
-            </View>
-          </KeyboardAvoidingView>
-        </DismissKeyboardView>
-      </Modal>
+                    </CenteredModal>
     </View>
   );
 }

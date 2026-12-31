@@ -1,7 +1,6 @@
 import { ArrowRight } from 'lucide-react-native';
 import { useState } from 'react';
 import {
-  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -13,20 +12,21 @@ import {
 } from 'react-native';
 
 import { DismissKeyboardView } from '@/src/components/DismissKeyboardView';
+import { ProfilePhotoPicker } from '@/src/components/ProfilePhotoPicker';
 import theme from '@/src/constants/theme';
 import {
   completeOnboarding,
   saveBusinessInfo,
+  setProfilePhoto,
   setAccountCreatedAt,
 } from '@/src/repositories/settings.repository';
 import { router } from 'expo-router';
-
-const Icon = require('@/assets/images/icon.png');
 
 export default function Onboarding() {
   const [businessName, setBusinessName] = useState('');
   const [ownerName, setOwnerName] = useState('');
   const [saving, setSaving] = useState(false);
+  const [businessPhoto, setBusinessPhoto] = useState<string | null>(null);
   const [businessError, setBusinessError] = useState('');
   const [ownerError, setOwnerError] = useState('');
 
@@ -73,6 +73,7 @@ export default function Onboarding() {
       const cleanOwner = ownerName.trim().replace(/\s+/g, ' ');
 
       await saveBusinessInfo(cleanBusiness, cleanOwner || undefined);
+      if (businessPhoto) await setProfilePhoto(businessPhoto);
       await setAccountCreatedAt(new Date());
       await completeOnboarding();
       router.replace('/(tabs)');
@@ -95,10 +96,11 @@ export default function Onboarding() {
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.content}>
-            {/* Ícone do Negócio */}
-            <View style={styles.badgeIcon}>
-              <Image source={Icon} style={styles.iconImage} resizeMode="contain" />
+            {/* Foto do Negócio (opcional) */}
+            <View style={{ alignItems: 'center' }}>
+              <ProfilePhotoPicker photoUri={businessPhoto} onChange={setBusinessPhoto} size={96} />
             </View>
+            <Text style={styles.photoHint}>Foto do negócio (opcional)</Text>
 
             {/* Cabeçalho */}
             <Text style={styles.title}>Bem-vinda ao SmartZunga</Text>
@@ -110,7 +112,7 @@ export default function Onboarding() {
               <TextInput
                 style={[styles.input, !!businessError && styles.inputError]}
                 placeholder="Ex: Banca da Maria"
-                placeholderTextColor={theme.colors.outline}
+                placeholderTextColor={theme.colors.placeholder}
                 value={businessName}
                 onChangeText={handleBusinessNameChange}
                 maxLength={50}
@@ -129,7 +131,7 @@ export default function Onboarding() {
               <TextInput
                 style={[styles.input, !!ownerError && styles.inputError]}
                 placeholder="Como gostas de ser chamada?"
-                placeholderTextColor={theme.colors.outline}
+                placeholderTextColor={theme.colors.placeholder}
                 value={ownerName}
                 onChangeText={handleOwnerNameChange}
                 maxLength={50}
@@ -204,6 +206,7 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
+  photoHint: { fontSize: 12, color: theme.colors.onSurfaceVariant, textAlign: 'center', marginTop: 8, marginBottom: 4 },
   title: {
     ...theme.typography.headlineLg,
     color: theme.colors.onBackground,

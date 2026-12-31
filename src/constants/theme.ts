@@ -22,6 +22,8 @@ export const colors = {
 
   // Bordas e Divisores
   outline: '#707E83',
+  // Texto de exemplo dos inputs: bem mais claro que o texto escrito, para não parecer preenchido.
+  placeholder: '#A9B2B6',
   outlineVariant: '#C0C8CC',
   surfaceTint: '#F2A93B',
 

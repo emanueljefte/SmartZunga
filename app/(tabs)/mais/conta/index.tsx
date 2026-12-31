@@ -1,13 +1,14 @@
 import { AvatarInitials } from '@/src/components/AvatarInitials';
 import { theme } from '@/src/constants/theme';
 import { AuthState, getAuthState, logoutAccount } from '@/src/services/auth.service';
-import { runFullSync } from '@/src/sync/sync-engine';
+import { pullAllData, runFullSync } from '@/src/sync/sync-engine';
 import { router, useFocusEffect } from 'expo-router';
 import {
   ArrowLeft,
   Cloud,
   CloudOff,
   LogOut,
+  CloudDownload,
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react-native';
@@ -36,6 +37,7 @@ export default function Conta() {
   const [auth, setAuth] = useState<AuthState>(EMPTY_AUTH);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const [restoring, setRestoring] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
@@ -81,6 +83,40 @@ export default function Conta() {
     } finally {
       setSyncing(false);
     }
+  }
+
+  function handleRestore() {
+    Alert.alert(
+      'Restaurar da nuvem',
+      'Vai trazer para este telemóvel os dados guardados na nuvem que ainda não existem aqui. Não apaga nem altera o que já tens.',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Restaurar',
+          onPress: async () => {
+            setRestoring(true);
+            try {
+              const r = await pullAllData();
+              if (!r.success && r.error) {
+                Alert.alert('Restaurar', r.error);
+              } else if (r.restored === 0 && r.failed === 0) {
+                Alert.alert('Restaurar', 'Já tens tudo neste telemóvel. Nada de novo na nuvem.');
+              } else {
+                Alert.alert(
+                  'Restaurar',
+                  `${r.restored} registos restaurados.` + (r.failed > 0 ? ` ${r.failed} não foi possível restaurar.` : '')
+                );
+              }
+              setAuth(await getAuthState());
+            } catch {
+              Alert.alert('Erro de Ligação', 'Não foi possível restaurar. Verifica a tua ligação à internet.');
+            } finally {
+              setRestoring(false);
+            }
+          },
+        },
+      ]
+    );
   }
 
   function handleLogout() {
@@ -240,6 +276,20 @@ export default function Conta() {
               <>
                 <RefreshCw size={18} color={theme.colors.onPrimary} />
                 <Text style={styles.syncBtnText}>Sincronizar Agora</Text>
+              </>
+            )}
+          </Pressable>
+          <Pressable
+            style={[styles.syncBtn, { marginTop: 10 }, restoring && styles.syncBtnDisabled]}
+            onPress={handleRestore}
+            disabled={restoring || syncing}
+          >
+            {restoring ? (
+              <ActivityIndicator color={theme.colors.onPrimary} size="small" />
+            ) : (
+              <>
+                <CloudDownload size={18} color={theme.colors.onPrimary} />
+                <Text style={styles.syncBtnText}>Restaurar da nuvem</Text>
               </>
             )}
           </Pressable>

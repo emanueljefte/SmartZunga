@@ -1,6 +1,9 @@
 import { DismissKeyboardView } from '@/src/components/DismissKeyboardView';
 import { theme } from '@/src/constants/theme';
+import { db } from '@/src/db/client';
+import { products } from '@/src/db/schema';
 import { loginAccount } from '@/src/services/auth.service';
+import { pullAllData } from '@/src/sync/sync-engine';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
   ArrowLeft,
@@ -24,7 +27,7 @@ import {
   View
 } from 'react-native';
 
-const Icon = require('@/assets/images/icon.png')
+const Icon = require('@/assets/images/icon-small.png')
 
 export default function Login() {
   const { returnTo } = useLocalSearchParams<{ returnTo?: string }>();
@@ -45,7 +48,30 @@ export default function Login() {
       if (returnTo === 'reset-pin') {
         router.replace('/(tabs)/mais/definicoes/criar-pin?mode=trocar-esquecido');
       } else {
-        router.replace('/(tabs)/mais/conta');
+        // Telemóvel sem dados (instalação nova): oferece trazer a cópia da nuvem.
+        const localProducts = await db.$count(products);
+        if (localProducts === 0) {
+          Alert.alert(
+            'Restaurar os teus dados?',
+            'Este telemóvel ainda não tem dados. Queres trazer da nuvem o que tinhas guardado?',
+            [
+              { text: 'Agora não', style: 'cancel', onPress: () => router.replace('/(tabs)/mais/conta') },
+              {
+                text: 'Restaurar',
+                onPress: async () => {
+                  const r = await pullAllData();
+                  Alert.alert(
+                    'Restaurar',
+                    r.error ?? `${r.restored} registos restaurados.` + (r.failed > 0 ? ` ${r.failed} não foi possível restaurar.` : '')
+                  );
+                  router.replace('/(tabs)/mais/conta');
+                },
+              },
+            ]
+          );
+        } else {
+          router.replace('/(tabs)/mais/conta');
+        }
       }
     } catch (err) {
       Alert.alert('Erro de Acesso', err instanceof Error ? err.message : 'Número de telefone ou PIN incorretos.');
@@ -92,7 +118,7 @@ export default function Login() {
                 <TextInput
                   style={styles.inputPhone}
                   placeholder="9XX XXX XXX"
-                  placeholderTextColor={theme.colors.outline}
+                  placeholderTextColor={theme.colors.placeholder}
                   keyboardType="phone-pad"
                   value={phone}
                   onChangeText={setPhone}
@@ -110,7 +136,7 @@ export default function Login() {
                 <TextInput
                   style={styles.inputPin}
                   placeholder="• • • •"
-                  placeholderTextColor={theme.colors.outline}
+                  placeholderTextColor={theme.colors.placeholder}
                   keyboardType="number-pad"
                   secureTextEntry={!showPin}
                   value={pin}

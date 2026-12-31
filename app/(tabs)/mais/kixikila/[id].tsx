@@ -1,4 +1,6 @@
+import { AvatarInitials } from '@/src/components/AvatarInitials';
 import { theme } from '@/src/constants/theme';
+import { openWhatsApp } from '@/src/utils/whatsapp';
 import { db } from '@/src/db/client';
 import { KixikilaRepository } from '@/src/repositories/kixikila.repository';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -7,7 +9,9 @@ import {
   Banknote,
   CheckCircle2,
   Clock,
+  EllipsisVertical,
   Gift,
+  MessageCircle,
   Pencil,
   Star,
   Trash2,
@@ -35,6 +39,7 @@ type Member = {
   isMe: boolean;
   turnOrder: number;
   photoUri?: string | null;
+  phone?: string | null;
 };
 
 type Contribution = {
@@ -75,6 +80,21 @@ export default function KixikilaDetalhe() {
     setContributions(detail.contributions);
     setCanEdit(editable);
     setLoading(false);
+  }
+
+  function openMenu() {
+    Alert.alert(group?.name ?? 'Kixikila', undefined, [
+      { text: 'Editar', onPress: () => router.push(`/(tabs)/mais/kixikila/editar?id=${id}`) },
+      { text: canEdit ? 'Eliminar' : 'Arquivar', style: 'destructive', onPress: handleDelete },
+      { text: 'Cancelar', style: 'cancel' },
+    ]);
+  }
+
+  function remindText(name?: string) {
+    const amount = Number(group?.contributionAmount ?? 0).toLocaleString('pt-AO');
+    return name
+      ? `Olá ${name}, lembrete da kixikila "${group?.name}": falta a tua quota de Kz ${amount}. Obrigado!`
+      : `Lembrete da kixikila "${group?.name}": falta pagar a quota de Kz ${amount}.`;
   }
 
   function handleDelete() {
@@ -178,17 +198,10 @@ export default function KixikilaDetalhe() {
         <View style={styles.headerActions}>
           <Pressable
             style={({ pressed }) => [styles.iconActionBtn, pressed && styles.btnPressedOpacity]}
-            onPress={() => router.push(`/(tabs)/mais/kixikila/editar?id=${id}`)}
+            onPress={openMenu}
             hitSlop={10}
           >
-            <Pencil size={18} color={theme.colors.primary} />
-          </Pressable>
-          <Pressable
-            style={({ pressed }) => [styles.iconActionBtn, pressed && styles.btnPressedOpacity]}
-            onPress={handleDelete}
-            hitSlop={10}
-          >
-            <Trash2 size={18} color={theme.colors.error} />
+            <EllipsisVertical size={22} color={theme.colors.onBackground} />
           </Pressable>
         </View>
       </View>
@@ -341,15 +354,7 @@ export default function KixikilaDetalhe() {
               onPress={() => setConfirmingMember({ contribution: item, member })}
             >
               <View style={styles.memberLeft}>
-                {member.photoUri ? (
-                  <Image source={{ uri: member.photoUri }} style={styles.avatarImage} />
-                ) : (
-                  <View style={styles.avatarPlaceholder}>
-                    <Text style={styles.avatarLetter}>
-                      {member.name.charAt(0).toUpperCase()}
-                    </Text>
-                  </View>
-                )}
+                <AvatarInitials name={member.name} photoUri={member.photoUri} size={44} />
 
                 <View style={{ flex: 1 }}>
                   <View style={styles.memberNameRow}>
@@ -386,6 +391,15 @@ export default function KixikilaDetalhe() {
                 </View>
               </View>
 
+              {!item.paid && !member.isMe && !!member.phone && (
+                <Pressable
+                  style={styles.remindBtn}
+                  hitSlop={8}
+                  onPress={() => openWhatsApp(member.phone, remindText(member.name))}
+                >
+                  <MessageCircle size={18} color="#fff" />
+                </Pressable>
+              )}
               {item.paid ? (
                 <View style={styles.paidCircle}>
                   <CheckCircle2 size={20} color={theme.colors.primaryFixedDim} />
@@ -398,6 +412,15 @@ export default function KixikilaDetalhe() {
         }}
         ListFooterComponent={
           <>
+            {!allPaid && (
+              <Pressable
+                style={({ pressed }) => [styles.remindAllBtn, pressed && styles.btnPressedOpacity]}
+                onPress={() => openWhatsApp(null, remindText())}
+              >
+                <MessageCircle size={18} color="#25D366" />
+                <Text style={styles.remindAllText}>Lembrar quem falta no WhatsApp</Text>
+              </Pressable>
+            )}
             {/* 5. Ação de Contribuir / Entregar Kixikila */}
             {myContribution && !myContribution.paid && (
               <Pressable
@@ -807,6 +830,27 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  remindBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#25D366',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 8,
+  },
+  remindAllBtn: {
+    height: 48,
+    borderRadius: 24,
+    borderWidth: 1.5,
+    borderColor: '#25D366',
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: theme.spacing.stackMd,
+  },
+  remindAllText: { color: '#128C7E', fontSize: 15, fontWeight: '700' },
   actionBtn: {
     height: 56,
     backgroundColor: theme.colors.primary,

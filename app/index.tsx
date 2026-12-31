@@ -6,7 +6,7 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
-const SplashIcon = require('@/assets/images/splash-icon.png');
+const SplashIcon = require('@/assets/images/splash-icon-small.png');
 
 export default function SplashScreen() {
   const [error, setError] = useState<string | null>(null);
@@ -22,7 +22,7 @@ export default function SplashScreen() {
       const hasCompletedOnboarding = await getOnboardingStatus();
 
       if (!hasCompletedOnboarding) {
-        router.replace('/onboarding');
+        router.replace('/boas-vindas' as any);
         return;
       }
 

@@ -1,6 +1,15 @@
+Caixa
+-Os botões indicadores de editar e eliminar
+-O resumo funciona como? Principalmente entre o de Hoje e Semana, ele reseta também (no Hoje)?
 
-Conta Cloud
-RF35, RF36 e RF37
+Novo Produto
+-Em quantos unidades saem numa leva, está aceitando . e , em qualquer posição e até repetidas vezes
+-A introdução de insumos para produtos que dependem deles deve ser obrigatório, pois o Fiz mais em detalhes do produto aceita um nova quantia feita mas não sabe onde descontar e fica parecendo que está com defeitos.
 
-ATT: Fotografar produto
+Redundância da aba definições (Mais e Perfil), deixamos apenas 1 ou as duas é válida?
+Redundância da aba Conta na nuvem  (Mais e Definições), deixamos apenas 1 ou as duas é válida?
+Definições
+- A informação "Sem conta" fica parecendo que o app esqueceu os dados que a zungueira já colocou, ou seja, confudir a Conta Cloud com a do Perfil.
 
+Kixikila
+-No [id] melhor o modal depois de clicar nos 3 pontos 

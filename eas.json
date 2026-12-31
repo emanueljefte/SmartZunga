@@ -7,17 +7,24 @@
     "development": {
       "developmentClient": true,
       "distribution": "internal",
-      "android": {"gradleCommand": ":app:assembleDebug", "buildType": "apk"}
+      "android": {
+        "gradleCommand": ":app:assembleDebug",
+        "buildType": "apk"
+      }
     },
     "preview": {
       "distribution": "internal",
-      "android": {"buildType": "apk"},
+      "android": {
+        "buildType": "apk"
+      },
       "channel": "preview",
       "env": {
         "APP_VARIANT": "slim"
       }
     },
     "preview-arm64": {
+      "environment": "preview",
+      "node": "22.23.3",
       "distribution": "internal",
       "android": {
         "buildType": "apk",
@@ -29,7 +36,13 @@
       }
     },
     "production": {
-      "autoIncrement": true
+      "autoIncrement": true,
+      "env": {
+        "APP_VARIANT": "slim"
+      },
+      "android": {
+        "buildType": "app-bundle"
+      }
     }
   },
   "submit": {

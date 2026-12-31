@@ -1,9 +1,14 @@
 import { AvatarInitials } from "@/src/components/AvatarInitials";
 import { CallSupplierModal } from "@/src/components/CallSupplierModal";
+import { DayStories } from "@/src/components/DayStories";
 import { Skeleton } from "@/src/components/Skeleton";
 import { SkeletonList } from "@/src/components/SkeletonList";
 import theme from "@/src/constants/theme";
 import { db } from "@/src/db/client";
+import {
+  BatchRepository,
+  BatchSummary,
+} from "@/src/repositories/batch.repository";
 import {
   getLastInvoiceItems,
   getRecentTransactions,
@@ -14,7 +19,10 @@ import {
 import { InventoryRepository } from "@/src/repositories/inventory.repository";
 import { getSalesProfit } from "@/src/repositories/reports.repository";
 import { SavingsRepository } from "@/src/repositories/savings.repository";
-import { getProfilePhoto, getSettingValue } from "@/src/repositories/settings.repository";
+import {
+  getProfilePhoto,
+  getSettingValue,
+} from "@/src/repositories/settings.repository";
 import { getSyncStatus, SyncStatus } from "@/src/services/sync-status.service";
 import { router, useFocusEffect } from "expo-router";
 import {
@@ -63,11 +71,19 @@ export default function Home() {
   const isTablet = width >= 768;
   const contentMaxWidth = isTablet ? 720 : "100%";
 
-  const [summary, setSummary] = useState({ totalSold: 0, invoiceCount: 0, cashReceived: 0 });
+  const [summary, setSummary] = useState({
+    totalSold: 0,
+    invoiceCount: 0,
+    cashReceived: 0,
+  });
   const [refreshing, setRefreshing] = useState(false);
+  const [storiesOpen, setStoriesOpen] = useState(false);
   const [callModalProduct, setCallModalProduct] = useState<any | null>(null);
   const [receivable, setReceivable] = useState(0);
-  const [lastSale, setLastSale] = useState<{ invoiceId: string; items: any[] } | null>(null);
+  const [lastSale, setLastSale] = useState<{
+    invoiceId: string;
+    items: any[];
+  } | null>(null);
   const [restockAlerts, setRestockAlerts] = useState<any[]>([]);
   const [savingGoal, setSavingGoal] = useState<{
     title: string;
@@ -75,26 +91,34 @@ export default function Home() {
     currentAmount: number;
     percentage: number;
   } | null>(null);
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>('no_account');
-  const [recentTransactions, setRecentTransactions] = useState<RecentTransaction[]>([]);
-  const [businessName, setBusinessName] = useState('SmartZunga');
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>("no_account");
+  const [recentTransactions, setRecentTransactions] = useState<
+    RecentTransaction[]
+  >([]);
+  const [businessName, setBusinessName] = useState("SmartZunga");
   const [footerVisible, setFooterVisible] = useState(true);
   const footerTranslateY = useRef(new Animated.Value(0)).current;
   const lastScrollY = useRef(0);
   const [salesProfit, setSalesProfit] = useState(0);
   const [costOfGoods, setCostOfGoods] = useState(0);
+  const [soldCost, setSoldCost] = useState(0);
+  const [batchCost, setBatchCost] = useState(0);
   const [businessExpenses, setBusinessExpenses] = useState(0);
   const [phase1Loading, setPhase1Loading] = useState(true);
   const [phase2Loading, setPhase2Loading] = useState(true);
   const [profilePhoto, setProfilePhoto] = useState<string | null>(null);
 
   // Estados para os Modais Explicativos dos Cards
-  const [activeModal, setActiveModal] = useState<'received' | 'profit' | null>(null);
+  const [staleBatches, setStaleBatches] = useState<BatchSummary[]>([]);
+  const [openBatches, setOpenBatches] = useState<BatchSummary[]>([]);
+  const [activeModal, setActiveModal] = useState<"received" | "profit" | null>(
+    null,
+  );
 
   useFocusEffect(
     useCallback(() => {
       load();
-    }, [])
+    }, []),
   );
 
   useEffect(() => {
@@ -107,18 +131,31 @@ export default function Home() {
 
   async function load() {
     try {
-      const biz = await getSettingValue('business_name');
+      const biz = await getSettingValue("business_name");
       if (biz) setBusinessName(biz);
 
       // Fase 1 — Métricas + Lucro detalhado + foto
       const [s, salesData, photo] = await Promise.all([
         getTodaySummary(),
-        getSalesProfit('hoje'),
+        getSalesProfit("hoje"),
         getProfilePhoto(),
       ]);
       setSummary(s);
+      new BatchRepository(db)
+        .listOpen()
+        .then((l) => {
+          setOpenBatches(l);
+          setStaleBatches(
+            l.filter(
+              (b) => Date.now() - new Date(b.startedAt).getTime() >= 86400000,
+            ),
+          );
+        })
+        .catch(() => {});
       setSalesProfit(salesData.salesProfit);
       setCostOfGoods(salesData.costOfGoods);
+      setSoldCost(salesData.soldCost ?? 0);
+      setBatchCost(salesData.batchCost ?? 0);
       setBusinessExpenses(salesData.businessExpenses ?? 0);
       setProfilePhoto(photo);
       setPhase1Loading(false);
@@ -130,7 +167,7 @@ export default function Home() {
         getLastInvoiceItems(),
         savingsRepo.getGoalProgress(),
         getSyncStatus(),
-        getRecentTransactions(5),
+        getRecentTransactions(10),
       ]);
       setRestockAlerts(restock);
       setReceivable(rec);
@@ -140,7 +177,7 @@ export default function Home() {
       setRecentTransactions(recent);
       setPhase2Loading(false);
     } catch (err) {
-      console.log('Erro ao carregar dados do dashboard:', err);
+      console.log("Erro ao carregar dados do dashboard:", err);
       setPhase1Loading(false);
       setPhase2Loading(false);
     }
@@ -165,26 +202,29 @@ export default function Home() {
   function handleRepeatSale() {
     if (!lastSale) return;
     router.push({
-      pathname: '/(tabs)/faturas/novo',
+      pathname: "/(tabs)/faturas/novo",
       params: { repeatFrom: lastSale.invoiceId },
     });
   }
 
   const isProfitNegative = salesProfit < 0;
-  const pendingAmountToday = Math.max(0, summary.totalSold - summary.cashReceived);
+  const pendingAmountToday = Math.max(
+    0,
+    summary.totalSold - summary.cashReceived,
+  );
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
       {/* 1. Bar de Sincronização */}
-      {syncStatus !== 'no_account' && (
+      {syncStatus !== "no_account" && (
         <View style={styles.syncBar}>
-          {syncStatus === 'synced' ? (
+          {syncStatus === "synced" ? (
             <CloudCheck size={16} color={theme.colors.onSurfaceVariant} />
           ) : (
             <CloudOff size={16} color={theme.colors.error} />
           )}
           <Text style={styles.syncText}>
-            {syncStatus === 'synced' ? 'Sincronizado' : 'Sem ligação'}
+            {syncStatus === "synced" ? "Sincronizado" : "Sem ligação"}
           </Text>
         </View>
       )}
@@ -194,15 +234,25 @@ export default function Home() {
         {/* 2. Header do Utilizador */}
         <View style={styles.header}>
           <View style={styles.userInfo}>
-            <AvatarInitials name={businessName} photoUri={profilePhoto} size={42} />
-            <Text style={[styles.headerTitle, isSmallScreen && { fontSize: 18 }]} numberOfLines={1}>
+            <AvatarInitials
+              name={businessName}
+              photoUri={profilePhoto}
+              size={42}
+            />
+            <Text
+              style={[styles.headerTitle, isSmallScreen && { fontSize: 18 }]}
+              numberOfLines={1}
+            >
               {businessName}
             </Text>
           </View>
-          <Pressable 
-            onPress={onRefresh} 
-            hitSlop={12} 
-            style={({ pressed }) => [styles.refreshBtn, pressed && styles.pressed]}
+          <Pressable
+            onPress={onRefresh}
+            hitSlop={12}
+            style={({ pressed }) => [
+              styles.refreshBtn,
+              pressed && styles.pressed,
+            ]}
           >
             <RotateCcw size={20} color={theme.colors.primary} />
           </Pressable>
@@ -213,7 +263,7 @@ export default function Home() {
           style={styles.container}
           contentContainerStyle={[
             styles.content,
-            { paddingBottom: insets.bottom + 100 }
+            { paddingBottom: insets.bottom + 100 },
           ]}
           showsVerticalScrollIndicator={false}
           onScroll={handleScroll}
@@ -226,41 +276,149 @@ export default function Home() {
             />
           }
         >
+          {/* Resumo do dia em cartões, como os stories */}
+          <Pressable
+            onPress={() => setStoriesOpen(true)}
+            style={({ pressed }) => [
+              {
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 12,
+                marginBottom: 10,
+                padding: 12,
+                borderRadius: 16,
+                backgroundColor: theme.colors.surfaceContainerLowest,
+                borderWidth: 1,
+                borderColor: theme.colors.outlineVariant,
+              },
+              pressed && { opacity: 0.85 },
+            ]}
+          >
+            <View
+              style={{
+                width: 46,
+                height: 46,
+                borderRadius: 23,
+                borderWidth: 3,
+                borderColor: theme.colors.primary,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <HomeIcon size={20} color={theme.colors.primary} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text
+                style={{ fontWeight: "800", color: theme.colors.onSurface }}
+              >
+                O teu dia
+              </Text>
+              <Text
+                style={{ fontSize: 12, color: theme.colors.onSurfaceVariant }}
+              >
+                Toca para ver o resumo de hoje
+              </Text>
+            </View>
+            <ChevronRight size={18} color={theme.colors.outline} />
+          </Pressable>
+
+          {/* Levas abertas há dias: lembrete para não esquecer de fechar */}
+          {staleBatches.slice(0, 2).map((b) => {
+            const days = Math.floor(
+              (Date.now() - new Date(b.startedAt).getTime()) / 86400000,
+            );
+            return (
+              <Pressable
+                key={b.id}
+                onPress={() =>
+                  router.push(`/(tabs)/estoque/produto/${b.productId}` as any)
+                }
+                style={{
+                  marginHorizontal: 16,
+                  marginBottom: 10,
+                  padding: 14,
+                  borderRadius: 16,
+                  backgroundColor: theme.colors.primaryContainer,
+                  borderWidth: 1,
+                  borderColor: theme.colors.primary,
+                }}
+              >
+                <Text
+                  style={{ fontWeight: "800", color: theme.colors.onSurface }}
+                >
+                  A leva de {b.productName} já acabou?
+                </Text>
+                <Text
+                  style={{
+                    fontSize: 12,
+                    color: theme.colors.onSurfaceVariant,
+                    marginTop: 2,
+                  }}
+                >
+                  Aberta há {days} {days === 1 ? "dia" : "dias"} · toca para
+                  fechar e ver o lucro
+                </Text>
+              </Pressable>
+            );
+          })}
+
           {/* 3. Métricas Principais (Clicáveis para ver composição) */}
           <View style={styles.metricsContainer}>
-            <View style={[styles.metricsRow, isSmallScreen && styles.metricsColumn]}>
+            <View
+              style={[styles.metricsRow, isSmallScreen && styles.metricsColumn]}
+            >
               {phase1Loading ? (
                 <>
                   <View style={styles.metricCard}>
                     <Skeleton width="70%" height={12} borderRadius={4} />
-                    <Skeleton width="90%" height={28} borderRadius={6} style={{ marginTop: 10 }} />
+                    <Skeleton
+                      width="90%"
+                      height={28}
+                      borderRadius={6}
+                      style={{ marginTop: 10 }}
+                    />
                   </View>
                   <View style={styles.metricCard}>
                     <Skeleton width="70%" height={12} borderRadius={4} />
-                    <Skeleton width="90%" height={28} borderRadius={6} style={{ marginTop: 10 }} />
+                    <Skeleton
+                      width="90%"
+                      height={28}
+                      borderRadius={6}
+                      style={{ marginTop: 10 }}
+                    />
                   </View>
                 </>
               ) : (
                 <>
                   {/* Card Recebido Hoje (Aprimorado e Clicável) */}
                   <Pressable
-                    style={({ pressed }) => [styles.metricCard, pressed && styles.pressed]}
-                    onPress={() => setActiveModal('received')}
+                    style={({ pressed }) => [
+                      styles.metricCard,
+                      pressed && styles.pressed,
+                    ]}
+                    onPress={() => setActiveModal("received")}
                   >
                     <View style={styles.metricHeader}>
                       <Text style={styles.metricLabel}>Recebido Hoje</Text>
                       <TrendingUp size={18} color={theme.colors.primary} />
                     </View>
-                    <Text style={[styles.metricValue, isSmallScreen && { fontSize: 18 }]}>
-                      {summary.cashReceived.toLocaleString('pt-AO')}
+                    <Text
+                      style={[
+                        styles.metricValue,
+                        isSmallScreen && { fontSize: 18 },
+                      ]}
+                    >
+                      {summary.cashReceived.toLocaleString("pt-AO")}
                       <Text style={styles.currencySymbol}> Kz</Text>
                     </Text>
                     <View style={styles.metricSubInfoRow}>
                       <Text style={styles.metricSubInfoText}>
-                        Faturado: {summary.totalSold.toLocaleString('pt-AO')} Kz
+                        Faturado: {summary.totalSold.toLocaleString("pt-AO")} Kz
                       </Text>
                     </View>
-                    <Text style={styles.metricTapHint}>Toque para ver detalhes</Text>
+                    <Text style={styles.metricTapHint}>
+                      Toque para ver detalhes
+                    </Text>
                   </Pressable>
 
                   {/* Card Lucro das Vendas (Clicável) */}
@@ -270,11 +428,18 @@ export default function Home() {
                       isProfitNegative && styles.metricCardNegative,
                       pressed && styles.pressed,
                     ]}
-                    onPress={() => setActiveModal('profit')}
+                    onPress={() => setActiveModal("profit")}
                   >
                     <View style={styles.metricHeader}>
-                      <Text style={[styles.metricLabel, isProfitNegative && styles.metricLabelNegative]}>
-                        {isProfitNegative ? 'Prejuízo de Hoje' : 'Lucro das Vendas'}
+                      <Text
+                        style={[
+                          styles.metricLabel,
+                          isProfitNegative && styles.metricLabelNegative,
+                        ]}
+                      >
+                        {isProfitNegative
+                          ? "Prejuízo de Hoje"
+                          : "Lucro das Vendas"}
                       </Text>
                       {isProfitNegative ? (
                         <TrendingDown size={18} color={theme.colors.error} />
@@ -282,17 +447,22 @@ export default function Home() {
                         <Wallet size={18} color={theme.colors.secondary} />
                       )}
                     </View>
-                    <Text 
+                    <Text
                       style={[
-                        styles.metricValue, 
+                        styles.metricValue,
                         isProfitNegative && { color: theme.colors.error },
-                        isSmallScreen && { fontSize: 18 }
+                        isSmallScreen && { fontSize: 18 },
                       ]}
                     >
-                      {salesProfit.toLocaleString('pt-AO')}
+                      {salesProfit.toLocaleString("pt-AO")}
                       <Text style={styles.currencySymbol}> Kz</Text>
                     </Text>
-                    <Text style={[styles.metricTapHint, isProfitNegative && { color: theme.colors.error }]}>
+                    <Text
+                      style={[
+                        styles.metricTapHint,
+                        isProfitNegative && { color: theme.colors.error },
+                      ]}
+                    >
                       Toque para ver detalhes
                     </Text>
                   </Pressable>
@@ -300,12 +470,78 @@ export default function Home() {
               )}
             </View>
 
-            {!phase1Loading && salesProfit === summary.cashReceived && summary.cashReceived > 0 && (
-              <Text style={styles.metricHint}>
-                Ainda sem custo de produto registado nas vendas de hoje
-              </Text>
-            )}
+            {!phase1Loading &&
+              salesProfit === summary.cashReceived &&
+              summary.cashReceived > 0 && (
+                <Text style={styles.metricHint}>
+                  Ainda sem custo de produto registado nas vendas de hoje
+                </Text>
+              )}
           </View>
+
+          {/* Levas abertas: custo ainda por recuperar com as vendas */}
+          {openBatches.length > 0 && (
+            <View
+              style={{
+                marginHorizontal: 16,
+                marginBottom: 12,
+                padding: 14,
+                borderRadius: 16,
+                backgroundColor: theme.colors.surfaceContainerLow ?? "#f7f7f8",
+                gap: 10,
+              }}
+            >
+              <Text
+                style={{ fontWeight: "800", color: theme.colors.onSurface }}
+              >
+                Levas abertas
+              </Text>
+              {openBatches.map((b) => {
+                const falta = b.totalCost - b.salesTotal;
+                const recuperou = falta <= 0;
+                const kz = (n: number) =>
+                  `${Math.round(Math.abs(n)).toLocaleString("pt-AO")} Kz`;
+                return (
+                  <View key={b.id} style={{ gap: 2 }}>
+                    <Text
+                      style={{
+                        fontWeight: "700",
+                        color: theme.colors.onSurface,
+                      }}
+                    >
+                      {b.productName}
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        color: theme.colors.onSurfaceVariant,
+                      }}
+                    >
+                      Custo da leva: {kz(b.totalCost)} · Vendido até agora:{" "}
+                      {kz(b.salesTotal)}
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 13,
+                        fontWeight: "600",
+                        color: recuperou ? "#1b7f3b" : theme.colors.error,
+                      }}
+                    >
+                      {recuperou
+                        ? `Já recuperaste o custo. Lucro até agora: ${kz(-falta)}`
+                        : `Ainda faltam ${kz(falta)} em vendas para cobrir o custo`}
+                    </Text>
+                  </View>
+                );
+              })}
+              <Text
+                style={{ fontSize: 11, color: theme.colors.onSurfaceVariant }}
+              >
+                O prejuízo do dia em que abres a leva diminui com as vendas dos
+                dias seguintes. O resultado final fecha em "Acabou".
+              </Text>
+            </View>
+          )}
 
           {/* 4. Card Opcional: Caderneta */}
           {phase2Loading ? (
@@ -318,14 +554,19 @@ export default function Home() {
           ) : (
             receivable > 0 && (
               <Pressable
-                style={({ pressed }) => [styles.receivableCard, pressed && styles.pressed]}
-                onPress={() => router.push('/(tabs)/mais/caderneta')}
+                style={({ pressed }) => [
+                  styles.receivableCard,
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => router.push("/(tabs)/mais/caderneta")}
               >
                 <BookOpen color={theme.colors.tertiary} size={22} />
                 <View style={styles.receivableInfo}>
-                  <Text style={styles.receivableLabel}>Tens a receber na Caderneta</Text>
+                  <Text style={styles.receivableLabel}>
+                    Tens a receber na Caderneta
+                  </Text>
                   <Text style={styles.receivableValue}>
-                    {receivable.toLocaleString('pt-AO')} Kz
+                    {receivable.toLocaleString("pt-AO")} Kz
                   </Text>
                 </View>
                 <ChevronRight size={18} color={theme.colors.outline} />
@@ -342,15 +583,23 @@ export default function Home() {
               </View>
               <Text style={styles.goalSubtitle}>{savingGoal.title}</Text>
               <View style={styles.progressBarTrack}>
-                <View style={[styles.progressBarFill, { width: `${Math.min(savingGoal.percentage, 100)}%` }]} />
+                <View
+                  style={[
+                    styles.progressBarFill,
+                    { width: `${Math.min(savingGoal.percentage, 100)}%` },
+                  ]}
+                />
               </View>
             </View>
           )}
 
           {/* 6. Repetir Última Venda */}
           {!phase2Loading && lastSale && lastSale.items.length > 0 && (
-            <Pressable 
-              style={({ pressed }) => [styles.repeatBtn, pressed && styles.pressed]} 
+            <Pressable
+              style={({ pressed }) => [
+                styles.repeatBtn,
+                pressed && styles.pressed,
+              ]}
               onPress={handleRepeatSale}
             >
               <RotateCcw color={theme.colors.primary} size={18} />
@@ -361,9 +610,23 @@ export default function Home() {
           {/* 7. Alertas de Reposição de Stock */}
           {phase2Loading ? (
             <View style={styles.sectionContainer}>
-              <Skeleton width={120} height={16} borderRadius={4} style={{ marginBottom: 10 }} />
-              <Skeleton width="100%" height={56} borderRadius={theme.rounded.default} style={{ marginBottom: 8 }} />
-              <Skeleton width="100%" height={56} borderRadius={theme.rounded.default} />
+              <Skeleton
+                width={120}
+                height={16}
+                borderRadius={4}
+                style={{ marginBottom: 10 }}
+              />
+              <Skeleton
+                width="100%"
+                height={56}
+                borderRadius={theme.rounded.default}
+                style={{ marginBottom: 8 }}
+              />
+              <Skeleton
+                width="100%"
+                height={56}
+                borderRadius={theme.rounded.default}
+              />
             </View>
           ) : (
             restockAlerts.length > 0 && (
@@ -373,17 +636,22 @@ export default function Home() {
                   <View key={item.id} style={styles.alertItem}>
                     <Pressable
                       style={styles.alertItemInfo}
-                      onPress={() => router.push(`/(tabs)/estoque/produto/${item.id}`)}
+                      onPress={() =>
+                        router.push(`/(tabs)/estoque/produto/${item.id}`)
+                      }
                     >
                       <Text style={styles.alertItemName}>{item.name}</Text>
                       <Text style={styles.alertItemStock}>
                         {item.daysLeft < 1
-                          ? 'Acaba hoje ou amanhã'
+                          ? "Acaba hoje ou amanhã"
                           : `Acaba em ~${Math.round(item.daysLeft)} dias`}
                       </Text>
                     </Pressable>
                     <Pressable
-                      style={({ pressed }) => [styles.callIconBtn, pressed && styles.pressed]}
+                      style={({ pressed }) => [
+                        styles.callIconBtn,
+                        pressed && styles.pressed,
+                      ]}
                       onPress={() => setCallModalProduct(item)}
                       hitSlop={8}
                     >
@@ -399,8 +667,8 @@ export default function Home() {
           <View style={styles.sectionContainer}>
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>Últimas Movimentações</Text>
-              <Pressable 
-                onPress={() => router.push('/(tabs)/faturas')}
+              <Pressable
+                onPress={() => router.push("/(tabs)/faturas")}
                 style={({ pressed }) => [pressed && styles.pressed]}
               >
                 <Text style={styles.seeAllText}>Ver tudo</Text>
@@ -410,38 +678,55 @@ export default function Home() {
             {phase2Loading ? (
               <SkeletonList count={4} />
             ) : recentTransactions.length === 0 ? (
-              <Text style={styles.emptyText}>Ainda sem movimentações registadas hoje</Text>
+              <Text style={styles.emptyText}>
+                Ainda sem movimentações registadas hoje
+              </Text>
             ) : (
               recentTransactions.map((t) => {
-                const isPositive = t.kind === 'venda' || t.kind === 'entrada';
+                const isPositive = t.kind === "venda" || t.kind === "entrada";
                 const Icon =
-                  t.kind === 'venda'
+                  t.kind === "venda"
                     ? ShoppingBag
-                    : t.kind === 'gasto'
-                    ? Truck
-                    : t.kind === 'retirada'
-                    ? HomeIcon
-                    : Gift;
+                    : t.kind === "gasto"
+                      ? Truck
+                      : t.kind === "retirada"
+                        ? HomeIcon
+                        : Gift;
 
                 return (
                   <View key={t.id} style={styles.transactionCard}>
                     <View style={styles.iconCircle}>
-                      <Icon size={20} color={isPositive ? theme.colors.primary : theme.colors.tertiary} />
+                      <Icon
+                        size={20}
+                        color={
+                          isPositive
+                            ? theme.colors.primary
+                            : theme.colors.tertiary
+                        }
+                      />
                     </View>
                     <View style={styles.transactionDetails}>
                       <Text style={styles.transactionTitle}>{t.label}</Text>
                       <Text style={styles.transactionTime}>
-                        {t.createdAt.toLocaleDateString('pt-AO', { day: '2-digit', month: 'short' })}
+                        {t.createdAt.toLocaleDateString("pt-AO", {
+                          day: "2-digit",
+                          month: "short",
+                        })}
                       </Text>
                     </View>
                     <Text
                       style={[
                         styles.transactionAmount,
-                        { color: isPositive ? theme.colors.secondary : theme.colors.error },
-                        isSmallScreen && { fontSize: 14 }
+                        {
+                          color: isPositive
+                            ? theme.colors.secondary
+                            : theme.colors.error,
+                        },
+                        isSmallScreen && { fontSize: 14 },
                       ]}
                     >
-                      {isPositive ? '+' : '-'}{t.amount.toLocaleString('pt-AO')} Kz
+                      {isPositive ? "+" : "-"}
+                      {t.amount.toLocaleString("pt-AO")} Kz
                     </Text>
                   </View>
                 );
@@ -452,28 +737,32 @@ export default function Home() {
       </View>
 
       {/* 9. Botão de Ação Principal (FAB Flutuante) */}
-      <Animated.View 
+      <Animated.View
         style={[
-          styles.footerBar, 
-          { 
+          styles.footerBar,
+          {
             transform: [{ translateY: footerTranslateY }],
             bottom: insets.bottom + theme.spacing.stackMd,
             maxWidth: contentMaxWidth,
-            alignSelf: 'center',
-          }
+            alignSelf: "center",
+          },
         ]}
       >
-        <Pressable 
-          style={({ pressed }) => [styles.ctaButton, pressed && styles.pressed]} 
-          onPress={() => router.push('/(tabs)/faturas/novo')}
+        <Pressable
+          style={({ pressed }) => [styles.ctaButton, pressed && styles.pressed]}
+          onPress={() => router.push("/(tabs)/faturas/novo")}
         >
-          <PlusCircle color={theme.colors.onPrimary} size={22} />
+          <PlusCircle color={theme.colors.onPrimary} size={20} />
           <Text style={styles.ctaButtonText}>Registar Venda</Text>
         </Pressable>
       </Animated.View>
 
       {/* Modal Detalhado Aprimorado: Recebido Hoje */}
-      <Modal visible={activeModal === 'received'} transparent animationType="fade">
+      <Modal
+        visible={activeModal === "received"}
+        transparent
+        animationType="fade"
+      >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
@@ -484,26 +773,45 @@ export default function Home() {
             </View>
 
             <Text style={styles.modalSubtitle}>
-              Acompanha o dinheiro que efetivamente entrou na caixa comparado com o valor total negociado hoje.
+              Acompanha o dinheiro que efetivamente entrou na caixa comparado
+              com o valor total negociado hoje.
             </Text>
 
             <View style={styles.modalRow}>
-              <Text style={styles.modalRowLabel}>Total das Vendas (Bruto):</Text>
-              <Text style={styles.modalRowValue}>{summary.totalSold.toLocaleString('pt-AO')} Kz</Text>
+              <Text style={styles.modalRowLabel}>
+                Total das Vendas (Bruto):
+              </Text>
+              <Text style={styles.modalRowValue}>
+                {summary.totalSold.toLocaleString("pt-AO")} Kz
+              </Text>
             </View>
 
             <View style={styles.modalRow}>
-              <Text style={styles.modalRowLabel}>Dinheiro Líquido Recebido:</Text>
-              <Text style={[styles.modalRowValue, { color: theme.colors.primary, fontWeight: '700' }]}>
-                {summary.cashReceived.toLocaleString('pt-AO')} Kz
+              <Text style={styles.modalRowLabel}>
+                Dinheiro Líquido Recebido:
+              </Text>
+              <Text
+                style={[
+                  styles.modalRowValue,
+                  { color: theme.colors.primary, fontWeight: "700" },
+                ]}
+              >
+                {summary.cashReceived.toLocaleString("pt-AO")} Kz
               </Text>
             </View>
 
             {pendingAmountToday > 0 && (
               <View style={styles.modalRow}>
-                <Text style={styles.modalRowLabel}>Valor Fiado / Caderneta (Hoje):</Text>
-                <Text style={[styles.modalRowValue, { color: theme.colors.tertiary }]}>
-                  {pendingAmountToday.toLocaleString('pt-AO')} Kz
+                <Text style={styles.modalRowLabel}>
+                  Valor Fiado / Caderneta (Hoje):
+                </Text>
+                <Text
+                  style={[
+                    styles.modalRowValue,
+                    { color: theme.colors.tertiary },
+                  ]}
+                >
+                  {pendingAmountToday.toLocaleString("pt-AO")} Kz
                 </Text>
               </View>
             )}
@@ -513,7 +821,11 @@ export default function Home() {
             <View style={styles.modalInfoBox}>
               <ShoppingBag size={16} color={theme.colors.primary} />
               <Text style={styles.modalInfoText}>
-                Total de {summary.invoiceCount} {summary.invoiceCount === 1 ? 'fatura gerada' : 'faturas geradas'} nas operações de hoje.
+                Total de {summary.invoiceCount}{" "}
+                {summary.invoiceCount === 1
+                  ? "fatura gerada"
+                  : "faturas geradas"}{" "}
+                nas operações de hoje.
               </Text>
             </View>
 
@@ -521,19 +833,25 @@ export default function Home() {
               style={styles.modalCloseBtn}
               onPress={() => setActiveModal(null)}
             >
-              <Text style={styles.modalCloseBtnText}>Entendido</Text>
+              <Text style={styles.modalCloseBtnText}>Fechar</Text>
             </Pressable>
           </View>
         </View>
       </Modal>
 
       {/* Modal Detalhado: Lucro / Prejuízo das Vendas */}
-      <Modal visible={activeModal === 'profit'} transparent animationType="fade">
+      <Modal
+        visible={activeModal === "profit"}
+        transparent
+        animationType="fade"
+      >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>
-                {isProfitNegative ? 'Análise de Prejuízo do Dia' : 'Composição do Lucro Real'}
+                {isProfitNegative
+                  ? "Análise de Prejuízo do Dia"
+                  : "Composição do Lucro Real"}
               </Text>
               <Pressable onPress={() => setActiveModal(null)} hitSlop={12}>
                 <X size={20} color={theme.colors.onSurfaceVariant} />
@@ -542,26 +860,62 @@ export default function Home() {
 
             <Text style={styles.modalSubtitle}>
               {isProfitNegative
-                ? 'Os custos e gastos do negócio superaram o total faturado nas vendas hoje.'
-                : 'Cálculo limpo obtido através das vendas de hoje após abater todos os custos e despesas:'}
+                ? "Os custos e gastos do negócio superaram o total faturado nas vendas hoje."
+                : "Cálculo limpo obtido através das vendas de hoje após abater todos os custos e despesas:"}
             </Text>
 
             <View style={styles.modalRow}>
               <Text style={styles.modalRowLabel}>(+) Total Recebido:</Text>
-              <Text style={styles.modalRowValue}>+{summary.cashReceived.toLocaleString('pt-AO')} Kz</Text>
-            </View>
-
-            <View style={styles.modalRow}>
-              <Text style={styles.modalRowLabel}>(-) Custo dos Produtos:</Text>
-              <Text style={[styles.modalRowValue, { color: theme.colors.error }]}>
-                -{costOfGoods.toLocaleString('pt-AO')} Kz
+              <Text style={styles.modalRowValue}>
+                +{summary.cashReceived.toLocaleString("pt-AO")} Kz
               </Text>
             </View>
 
             <View style={styles.modalRow}>
+              <Text style={styles.modalRowLabel}>(-) Custo dos Produtos:</Text>
+              <Text
+                style={[styles.modalRowValue, { color: theme.colors.error }]}
+              >
+                -{costOfGoods.toLocaleString("pt-AO")} Kz
+              </Text>
+            </View>
+            {batchCost > 0 && (
+              <>
+                <View style={styles.modalRow}>
+                  <Text
+                    style={[
+                      styles.modalRowLabel,
+                      { fontSize: 12, paddingLeft: 12 },
+                    ]}
+                  >
+                    · das unidades vendidas:
+                  </Text>
+                  <Text style={[styles.modalRowValue, { fontSize: 12 }]}>
+                    {Math.round(soldCost).toLocaleString("pt-AO")} Kz
+                  </Text>
+                </View>
+                <View style={styles.modalRow}>
+                  <Text
+                    style={[
+                      styles.modalRowLabel,
+                      { fontSize: 12, paddingLeft: 12 },
+                    ]}
+                  >
+                    · das levas começadas hoje:
+                  </Text>
+                  <Text style={[styles.modalRowValue, { fontSize: 12 }]}>
+                    {Math.round(batchCost).toLocaleString("pt-AO")} Kz
+                  </Text>
+                </View>
+              </>
+            )}
+
+            <View style={styles.modalRow}>
               <Text style={styles.modalRowLabel}>(-) Gastos do Negócio:</Text>
-              <Text style={[styles.modalRowValue, { color: theme.colors.error }]}>
-                -{businessExpenses.toLocaleString('pt-AO')} Kz
+              <Text
+                style={[styles.modalRowValue, { color: theme.colors.error }]}
+              >
+                -{businessExpenses.toLocaleString("pt-AO")} Kz
               </Text>
             </View>
 
@@ -570,20 +924,30 @@ export default function Home() {
             {/* Resultado Final com Diferenciação Positiva / Negativa */}
             <View style={styles.modalResultContainer}>
               <View style={styles.modalRow}>
-                <Text style={[styles.modalRowLabel, { fontWeight: '700', color: theme.colors.onBackground }]}>
-                  = {isProfitNegative ? 'Prejuízo Líquido:' : 'Lucro Líquido Real:'}
-                </Text>
-                <Text 
+                <Text
                   style={[
-                    styles.modalRowValue, 
-                    { 
-                      fontWeight: '800', 
-                      fontSize: 16,
-                      color: isProfitNegative ? theme.colors.error : theme.colors.secondary 
-                    }
+                    styles.modalRowLabel,
+                    { fontWeight: "700", color: theme.colors.onBackground },
                   ]}
                 >
-                  {salesProfit.toLocaleString('pt-AO')} Kz
+                  ={" "}
+                  {isProfitNegative
+                    ? "Prejuízo Líquido:"
+                    : "Lucro Líquido Real:"}
+                </Text>
+                <Text
+                  style={[
+                    styles.modalRowValue,
+                    {
+                      fontWeight: "800",
+                      fontSize: 16,
+                      color: isProfitNegative
+                        ? theme.colors.error
+                        : theme.colors.secondary,
+                    },
+                  ]}
+                >
+                  {salesProfit.toLocaleString("pt-AO")} Kz
                 </Text>
               </View>
             </View>
@@ -592,13 +956,17 @@ export default function Home() {
               <View style={styles.warningAlertBox}>
                 <AlertCircle size={16} color={theme.colors.error} />
                 <Text style={styles.warningAlertText}>
-                  Atenção: Os gastos operacionais ou o custo das mercadorias estão acima do volume de vendas.
+                  Atenção: Os gastos operacionais ou o custo das mercadorias
+                  estão acima do volume de vendas.
                 </Text>
               </View>
             )}
 
             <Pressable
-              style={[styles.modalCloseBtn, isProfitNegative && { backgroundColor: theme.colors.error }]}
+              style={[
+                styles.modalCloseBtn,
+                isProfitNegative && { backgroundColor: theme.colors.error },
+              ]}
               onPress={() => setActiveModal(null)}
             >
               <Text style={styles.modalCloseBtnText}>Fechar</Text>
@@ -606,6 +974,20 @@ export default function Home() {
           </View>
         </View>
       </Modal>
+
+      <DayStories
+        visible={storiesOpen}
+        onClose={() => setStoriesOpen(false)}
+        data={{
+          businessName,
+          invoiceCount: summary.invoiceCount,
+          totalSold: summary.totalSold,
+          cashReceived: summary.cashReceived,
+          profit: salesProfit,
+          receivable,
+          lowStock: restockAlerts.map((r: any) => r.name).filter(Boolean),
+        }}
+      />
 
       {/* Modal de Chamada de Fornecedor */}
       {callModalProduct && (
@@ -624,19 +1006,19 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: theme.colors.background,
-    alignItems: 'center',
+    alignItems: "center",
   },
   mainWrapper: {
     flex: 1,
-    width: '100%',
+    width: "100%",
   },
   syncBar: {
-    width: '100%',
+    width: "100%",
     height: 32,
     backgroundColor: theme.colors.surfaceContainerLow,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     gap: theme.spacing.stackSm,
   },
   syncText: {
@@ -645,17 +1027,17 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     paddingHorizontal: theme.spacing.marginMobile,
     paddingVertical: theme.spacing.stackMd,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.outlineVariant,
   },
   userInfo: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: theme.spacing.stackSm,
     flex: 1,
   },
@@ -663,6 +1045,7 @@ const styles = StyleSheet.create({
     ...theme.typography.headlineMd,
     color: theme.colors.primary,
     flex: 1,
+    fontWeight: "900",
   },
   refreshBtn: {
     padding: theme.spacing.stackSm,
@@ -677,16 +1060,16 @@ const styles = StyleSheet.create({
     paddingTop: theme.spacing.stackLg,
   },
   metricsContainer: {
-    width: '100%',
+    width: "100%",
     marginBottom: theme.spacing.stackLg,
   },
   metricsRow: {
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: theme.spacing.gutter,
-    width: '100%',
+    width: "100%",
   },
   metricsColumn: {
-    flexDirection: 'column',
+    flexDirection: "column",
   },
   metricCard: {
     flex: 1,
@@ -696,19 +1079,19 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.colors.outlineVariant,
     elevation: 1,
-    shadowColor: '#000',
+    shadowColor: "#000",
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.05,
     shadowRadius: 2,
   },
   metricCardNegative: {
     borderColor: theme.colors.error,
-    backgroundColor: 'rgba(211, 47, 47, 0.03)',
+    backgroundColor: "rgba(211, 47, 47, 0.03)",
   },
   metricHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
     marginBottom: theme.spacing.stackSm,
   },
   metricLabel: {
@@ -718,16 +1101,16 @@ const styles = StyleSheet.create({
   },
   metricLabelNegative: {
     color: theme.colors.error,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   metricValue: {
     ...theme.typography.headlineMd,
     color: theme.colors.onSurface,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   currencySymbol: {
     fontSize: 12,
-    fontWeight: '400',
+    fontWeight: "400",
   },
   metricSubInfoRow: {
     marginTop: 4,
@@ -735,24 +1118,24 @@ const styles = StyleSheet.create({
   metricSubInfoText: {
     fontSize: 11,
     color: theme.colors.onSurfaceVariant,
-    fontWeight: '500',
+    fontWeight: "500",
   },
   metricTapHint: {
     fontSize: 10,
     color: theme.colors.primary,
     marginTop: 6,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   metricHint: {
     ...theme.typography.bodyMd,
     fontSize: 12,
     color: theme.colors.outline,
     marginTop: theme.spacing.stackSm,
-    textAlign: 'center',
+    textAlign: "center",
   },
   receivableCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: theme.colors.surfaceContainerLowest,
     padding: theme.spacing.stackMd,
     borderRadius: theme.rounded.default,
@@ -761,7 +1144,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.colors.outlineVariant,
     elevation: 1,
-    shadowColor: '#000',
+    shadowColor: "#000",
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.05,
     shadowRadius: 2,
@@ -777,7 +1160,7 @@ const styles = StyleSheet.create({
     ...theme.typography.headlineMd,
     color: theme.colors.tertiary,
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   goalCard: {
     backgroundColor: theme.colors.surfaceContainerLowest,
@@ -788,9 +1171,9 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.outlineVariant,
   },
   goalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
     marginBottom: 4,
   },
   goalTitle: {
@@ -812,16 +1195,16 @@ const styles = StyleSheet.create({
     height: 8,
     backgroundColor: theme.colors.surfaceContainerHigh,
     borderRadius: theme.rounded.full,
-    overflow: 'hidden',
+    overflow: "hidden",
   },
   progressBarFill: {
-    height: '100%',
+    height: "100%",
     backgroundColor: theme.colors.primary,
   },
   repeatBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     backgroundColor: theme.colors.surfaceContainerLow,
     paddingVertical: 12,
     paddingHorizontal: theme.spacing.stackMd,
@@ -839,9 +1222,9 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.stackLg,
   },
   sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     marginBottom: theme.spacing.stackMd,
   },
   sectionTitle: {
@@ -856,12 +1239,12 @@ const styles = StyleSheet.create({
   emptyText: {
     ...theme.typography.bodyMd,
     color: theme.colors.onSurfaceVariant,
-    textAlign: 'center',
+    textAlign: "center",
     marginVertical: theme.spacing.stackMd,
   },
   transactionCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: theme.colors.surfaceContainerLowest,
     padding: theme.spacing.stackMd,
     borderRadius: theme.rounded.default,
@@ -874,8 +1257,8 @@ const styles = StyleSheet.create({
     height: 40,
     borderRadius: theme.rounded.full,
     backgroundColor: theme.colors.surfaceContainerLow,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
     marginRight: theme.spacing.stackMd,
   },
   transactionDetails: {
@@ -894,12 +1277,12 @@ const styles = StyleSheet.create({
   transactionAmount: {
     ...theme.typography.headlineMd,
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   alertItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     backgroundColor: theme.colors.surfaceContainerLowest,
     padding: theme.spacing.stackMd,
     borderRadius: theme.rounded.default,
@@ -918,7 +1301,7 @@ const styles = StyleSheet.create({
     ...theme.typography.bodyMd,
     color: theme.colors.error,
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   callIconBtn: {
     padding: theme.spacing.stackSm,
@@ -926,7 +1309,7 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surfaceContainerLow,
   },
   footerBar: {
-    position: 'absolute',
+    position: "absolute",
     left: theme.spacing.marginMobile,
     right: theme.spacing.marginMobile,
   },
@@ -934,12 +1317,12 @@ const styles = StyleSheet.create({
     height: 52,
     backgroundColor: theme.colors.primary,
     borderRadius: theme.rounded.full,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
     gap: theme.spacing.stackSm,
     elevation: 6,
-    shadowColor: '#000',
+    shadowColor: "#000",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.25,
     shadowRadius: 6,
@@ -947,19 +1330,20 @@ const styles = StyleSheet.create({
   ctaButtonText: {
     ...theme.typography.mobileAction,
     color: theme.colors.onPrimary,
+    fontSize: 15,
   },
   pressed: {
     opacity: 0.75,
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'center',
-    alignItems: 'center',
+    backgroundColor: "rgba(0,0,0,0.5)",
+    justifyContent: "center",
+    alignItems: "center",
     padding: 20,
   },
   modalContent: {
-    width: '100%',
+    width: "100%",
     maxWidth: 400,
     backgroundColor: theme.colors.surfaceContainerLowest,
     borderRadius: 20,
@@ -968,14 +1352,14 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.outlineVariant,
   },
   modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
     marginBottom: 8,
   },
   modalTitle: {
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: "700",
     color: theme.colors.onBackground,
   },
   modalSubtitle: {
@@ -985,9 +1369,9 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   modalRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
     paddingVertical: 8,
   },
   modalRowLabel: {
@@ -996,7 +1380,7 @@ const styles = StyleSheet.create({
   },
   modalRowValue: {
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: "600",
     color: theme.colors.onBackground,
   },
   modalDivider: {
@@ -1005,8 +1389,8 @@ const styles = StyleSheet.create({
     marginVertical: 12,
   },
   modalInfoBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: theme.colors.surfaceContainerLow,
     padding: 10,
     borderRadius: 10,
@@ -1017,7 +1401,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: theme.colors.onSurfaceVariant,
     flex: 1,
-    fontWeight: '500',
+    fontWeight: "500",
   },
   modalResultContainer: {
     backgroundColor: theme.colors.surfaceContainerLow,
@@ -1026,33 +1410,33 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   warningAlertBox: {
-    flexDirection: 'row',
-    backgroundColor: 'rgba(211, 47, 47, 0.08)',
+    flexDirection: "row",
+    backgroundColor: "rgba(211, 47, 47, 0.08)",
     padding: 10,
     borderRadius: 10,
     gap: 8,
-    alignItems: 'center',
+    alignItems: "center",
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: 'rgba(211, 47, 47, 0.2)',
+    borderColor: "rgba(211, 47, 47, 0.2)",
   },
   warningAlertText: {
     fontSize: 12,
     color: theme.colors.error,
     flex: 1,
-    fontWeight: '500',
+    fontWeight: "500",
   },
   modalCloseBtn: {
     backgroundColor: theme.colors.primary,
     height: 44,
     borderRadius: 22,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
     marginTop: 4,
   },
   modalCloseBtnText: {
     color: theme.colors.onPrimary,
-    fontWeight: '700',
+    fontWeight: "700",
     fontSize: 14,
   },
 });

@@ -1,9 +1,9 @@
-import { DismissKeyboardView } from '@/src/components/DismissKeyboardView';
-import { theme } from '@/src/constants/theme';
-import { db } from '@/src/db/client';
-import { KixikilaRepository } from '@/src/repositories/kixikila.repository';
-import { getSettingValue } from '@/src/repositories/settings.repository';
-import { router } from 'expo-router';
+import { DismissKeyboardView } from "@/src/components/DismissKeyboardView";
+import { theme } from "@/src/constants/theme";
+import { db } from "@/src/db/client";
+import { KixikilaRepository } from "@/src/repositories/kixikila.repository";
+import { getSettingValue } from "@/src/repositories/settings.repository";
+import { router } from "expo-router";
 import {
   ArrowLeft,
   ArrowRight,
@@ -15,8 +15,8 @@ import {
   User,
   Users,
   X,
-} from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+} from "lucide-react-native";
+import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -28,8 +28,8 @@ import {
   Text,
   TextInput,
   View,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 const kixikilaRepo = new KixikilaRepository(db);
 
@@ -38,12 +38,12 @@ type MemberDraft = { name: string; isMe: boolean };
 export default function NovaKixikila() {
   const insets = useSafeAreaInsets();
 
-  const [name, setName] = useState('');
-  const [amount, setAmount] = useState('');
-  const [frequency, setFrequency] = useState<'semanal' | 'mensal'>('mensal');
+  const [name, setName] = useState("");
+  const [amount, setAmount] = useState("");
+  const [frequency, setFrequency] = useState<"semanal" | "mensal">("mensal");
   const [members, setMembers] = useState<MemberDraft[]>([
-    { name: '', isMe: true },
-    { name: '', isMe: false },
+    { name: "", isMe: true },
+    { name: "", isMe: false },
   ]);
   const [saving, setSaving] = useState(false);
 
@@ -53,28 +53,28 @@ export default function NovaKixikila() {
     members.filter((m) => m.name.trim()).length >= 2;
 
   useEffect(() => {
-    getSettingValue('owner_name').then((ownerName) => {
+    getSettingValue("owner_name").then((ownerName) => {
       if (ownerName) {
         setMembers((prev) =>
-          prev.map((m) => (m.isMe ? { ...m, name: ownerName } : m))
+          prev.map((m) => (m.isMe ? { ...m, name: ownerName } : m)),
         );
       }
     });
   }, []);
 
   function addMember() {
-    setMembers((prev) => [...prev, { name: '', isMe: false }]);
+    setMembers((prev) => [...prev, { name: "", isMe: false }]);
   }
 
   function updateMemberName(index: number, value: string) {
     setMembers((prev) =>
-      prev.map((m, i) => (i === index ? { ...m, name: value } : m))
+      prev.map((m, i) => (i === index ? { ...m, name: value } : m)),
     );
   }
 
-  function moveMember(index: number, direction: 'up' | 'down') {
+  function moveMember(index: number, direction: "up" | "down") {
     setMembers((prev) => {
-      const newIndex = direction === 'up' ? index - 1 : index + 1;
+      const newIndex = direction === "up" ? index - 1 : index + 1;
       if (newIndex < 0 || newIndex >= prev.length) return prev;
 
       const copy = [...prev];
@@ -102,7 +102,7 @@ export default function NovaKixikila() {
       });
       router.replace(`/(tabs)/mais/kixikila/${groupId}`);
     } catch {
-      Alert.alert('Erro', 'Não foi possível criar a kixikila.');
+      Alert.alert("Erro", "Não foi possível criar a kixikila.");
       setSaving(false);
     }
   }
@@ -111,12 +111,15 @@ export default function NovaKixikila() {
     <DismissKeyboardView>
       <KeyboardAvoidingView
         style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
         {/* 1. Header do Ecrã */}
         <View style={[styles.header, { paddingTop: Math.max(insets.top, 16) }]}>
           <Pressable
-            style={({ pressed }) => [styles.backBtn, pressed && styles.btnPressed]}
+            style={({ pressed }) => [
+              styles.backBtn,
+              pressed && styles.btnPressed,
+            ]}
             onPress={() => router.back()}
             hitSlop={12}
           >
@@ -132,13 +135,15 @@ export default function NovaKixikila() {
             { paddingBottom: Math.max(insets.bottom, 20) + 100 },
           ]}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
         >
           {/* Banner Informativo */}
           <View style={styles.infoBanner}>
             <PiggyBank size={24} color={theme.colors.primary} />
             <Text style={styles.infoBannerText}>
-              Defina o grupo, valor da quota e a ordem de rotação para cada participante.
+              Defina o grupo, valor da quota e a ordem de rotação para cada
+              participante.
             </Text>
           </View>
 
@@ -150,11 +155,15 @@ export default function NovaKixikila() {
             <View style={styles.inputGroup}>
               <Text style={styles.label}>Nome do grupo</Text>
               <View style={styles.inputWrapper}>
-                <Users size={20} color={theme.colors.outline} style={styles.inputIcon} />
+                <Users
+                  size={20}
+                  color={theme.colors.outline}
+                  style={styles.inputIcon}
+                />
                 <TextInput
                   style={styles.input}
                   placeholder="Ex: Kixikila das Vizinhas"
-                  placeholderTextColor={theme.colors.outline}
+                  placeholderTextColor={theme.colors.placeholder}
                   value={name}
                   onChangeText={setName}
                 />
@@ -169,11 +178,11 @@ export default function NovaKixikila() {
                 <TextInput
                   style={styles.inputCurrency}
                   placeholder="0"
-                  placeholderTextColor={theme.colors.outline}
+                  placeholderTextColor={theme.colors.placeholder}
                   keyboardType="numeric"
                   value={amount}
                   onChangeText={(text) => {
-                    const cleanAmount = text.replace(/\D/g, '');
+                    const cleanAmount = text.replace(/\D/g, "");
                     setAmount(cleanAmount);
                   }}
                 />
@@ -187,15 +196,15 @@ export default function NovaKixikila() {
                 <Pressable
                   style={({ pressed }) => [
                     styles.freqChip,
-                    frequency === 'semanal' && styles.freqChipActive,
+                    frequency === "semanal" && styles.freqChipActive,
                     pressed && styles.btnPressedOpacity,
                   ]}
-                  onPress={() => setFrequency('semanal')}
+                  onPress={() => setFrequency("semanal")}
                 >
                   <Calendar
                     size={16}
                     color={
-                      frequency === 'semanal'
+                      frequency === "semanal"
                         ? theme.colors.onPrimary
                         : theme.colors.onSurfaceVariant
                     }
@@ -203,7 +212,7 @@ export default function NovaKixikila() {
                   <Text
                     style={[
                       styles.freqChipText,
-                      frequency === 'semanal' && styles.freqChipTextActive,
+                      frequency === "semanal" && styles.freqChipTextActive,
                     ]}
                   >
                     Semanal
@@ -213,15 +222,15 @@ export default function NovaKixikila() {
                 <Pressable
                   style={({ pressed }) => [
                     styles.freqChip,
-                    frequency === 'mensal' && styles.freqChipActive,
+                    frequency === "mensal" && styles.freqChipActive,
                     pressed && styles.btnPressedOpacity,
                   ]}
-                  onPress={() => setFrequency('mensal')}
+                  onPress={() => setFrequency("mensal")}
                 >
                   <Calendar
                     size={16}
                     color={
-                      frequency === 'mensal'
+                      frequency === "mensal"
                         ? theme.colors.onPrimary
                         : theme.colors.onSurfaceVariant
                     }
@@ -229,7 +238,7 @@ export default function NovaKixikila() {
                   <Text
                     style={[
                       styles.freqChipText,
-                      frequency === 'mensal' && styles.freqChipTextActive,
+                      frequency === "mensal" && styles.freqChipTextActive,
                     ]}
                   >
                     Mensal
@@ -249,7 +258,8 @@ export default function NovaKixikila() {
             </View>
 
             <Text style={styles.fieldHint}>
-              Usa as setas para decidir quem recebe primeiro — podes mudar a qualquer altura antes de criar.
+              Usa as setas para decidir quem recebe primeiro — podes mudar a
+              qualquer altura antes de criar.
             </Text>
 
             <View style={styles.membersList}>
@@ -257,7 +267,7 @@ export default function NovaKixikila() {
                 <View key={index} style={styles.memberCard}>
                   <View style={styles.orderControls}>
                     <Pressable
-                      onPress={() => moveMember(index, 'up')}
+                      onPress={() => moveMember(index, "up")}
                       disabled={index === 0}
                       hitSlop={8}
                       style={({ pressed }) => [
@@ -267,19 +277,25 @@ export default function NovaKixikila() {
                     >
                       <ChevronUp
                         size={16}
-                        color={index === 0 ? theme.colors.outline : theme.colors.primary}
+                        color={
+                          index === 0
+                            ? theme.colors.outline
+                            : theme.colors.primary
+                        }
                       />
                     </Pressable>
                     <View style={styles.orderBadge}>
                       <Text style={styles.orderBadgeText}>{index + 1}º</Text>
                     </View>
                     <Pressable
-                      onPress={() => moveMember(index, 'down')}
+                      onPress={() => moveMember(index, "down")}
                       disabled={index === members.length - 1}
                       hitSlop={8}
                       style={({ pressed }) => [
                         styles.orderArrow,
-                        pressed && index !== members.length - 1 && styles.btnPressedOpacity,
+                        pressed &&
+                          index !== members.length - 1 &&
+                          styles.btnPressedOpacity,
                       ]}
                     >
                       <ChevronDown
@@ -294,11 +310,17 @@ export default function NovaKixikila() {
                   </View>
 
                   <View style={styles.memberInputWrapper}>
-                    <User size={18} color={theme.colors.outline} style={{ marginRight: 8 }} />
+                    <User
+                      size={18}
+                      color={theme.colors.outline}
+                      style={{ marginRight: 8 }}
+                    />
                     <TextInput
                       style={styles.memberInput}
-                      placeholder={member.isMe ? 'O teu nome' : 'Nome do participante'}
-                      placeholderTextColor={theme.colors.outline}
+                      placeholder={
+                        member.isMe ? "O teu nome" : "Nome do participante"
+                      }
+                      placeholderTextColor={theme.colors.placeholder}
                       value={member.name}
                       onChangeText={(v) => updateMemberName(index, v)}
                     />
@@ -311,7 +333,10 @@ export default function NovaKixikila() {
 
                   {!member.isMe && members.length > 2 && (
                     <Pressable
-                      style={({ pressed }) => [styles.removeBtn, pressed && styles.btnPressedOpacity]}
+                      style={({ pressed }) => [
+                        styles.removeBtn,
+                        pressed && styles.btnPressedOpacity,
+                      ]}
                       onPress={() => removeMember(index)}
                       hitSlop={10}
                     >
@@ -323,17 +348,22 @@ export default function NovaKixikila() {
             </View>
 
             <Pressable
-              style={({ pressed }) => [styles.addMemberBtn, pressed && styles.cardPressed]}
+              style={({ pressed }) => [
+                styles.addMemberBtn,
+                pressed && styles.cardPressed,
+              ]}
               onPress={addMember}
             >
               <Plus size={18} color={theme.colors.primary} />
-              <Text style={styles.addMemberBtnText}>Adicionar Novo Participante</Text>
+              <Text style={styles.addMemberBtnText}>
+                Adicionar Novo Participante
+              </Text>
             </Pressable>
           </View>
         </ScrollView>
 
         {/* 4. Rodapé Fixo com Botão de Ação (Acessível e Visível com o Teclado) */}
-        <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+        <View style={[styles.footer]}>
           <Pressable
             style={({ pressed }) => [
               styles.saveBtn,
@@ -364,9 +394,9 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.background,
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     paddingHorizontal: theme.spacing.marginMobile,
     paddingBottom: theme.spacing.stackMd,
     borderBottomWidth: 1,
@@ -377,8 +407,8 @@ const styles = StyleSheet.create({
     height: 40,
     borderRadius: theme.rounded.full,
     backgroundColor: theme.colors.surfaceContainerLow,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
   },
   btnPressed: {
     backgroundColor: theme.colors.surfaceContainerHigh,
@@ -393,15 +423,15 @@ const styles = StyleSheet.create({
     ...theme.typography.headlineLg,
     color: theme.colors.onBackground,
     fontSize: 20,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   content: {
     paddingHorizontal: theme.spacing.marginMobile,
     paddingTop: theme.spacing.stackLg,
   },
   infoBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: theme.colors.surfaceContainerLow,
     borderRadius: theme.rounded.md,
     padding: theme.spacing.stackMd,
@@ -435,8 +465,8 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   inputWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: theme.colors.surfaceContainerLowest,
     borderRadius: theme.rounded.md,
     borderWidth: 1,
@@ -458,18 +488,18 @@ const styles = StyleSheet.create({
     ...theme.typography.bodyLg,
     color: theme.colors.onBackground,
     fontSize: 15,
-    height: '100%',
+    height: "100%",
   },
   inputCurrency: {
     flex: 1,
     ...theme.typography.headlineLg,
     color: theme.colors.onBackground,
     fontSize: 18,
-    fontWeight: '700',
-    height: '100%',
+    fontWeight: "700",
+    height: "100%",
   },
   freqRow: {
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: theme.spacing.stackMd,
   },
   freqChip: {
@@ -479,9 +509,9 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surfaceContainerLowest,
     borderWidth: 1,
     borderColor: theme.colors.outlineVariant,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
     gap: 8,
   },
   freqChipActive: {
@@ -497,9 +527,9 @@ const styles = StyleSheet.create({
     color: theme.colors.onPrimary,
   },
   membersSectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
   },
   membersCounter: {
     ...theme.typography.bodyMd,
@@ -516,27 +546,27 @@ const styles = StyleSheet.create({
     gap: theme.spacing.stackSm,
   },
   memberCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: theme.spacing.stackSm,
   },
-  orderControls: { 
-    alignItems: 'center', 
-    gap: 2 
+  orderControls: {
+    alignItems: "center",
+    gap: 2,
   },
-  orderArrow: { 
-    width: 24, 
-    height: 20, 
-    alignItems: 'center', 
-    justifyContent: 'center' 
+  orderArrow: {
+    width: 24,
+    height: 20,
+    alignItems: "center",
+    justifyContent: "center",
   },
   orderBadge: {
     width: 36,
     height: 36,
     borderRadius: theme.rounded.full,
     backgroundColor: theme.colors.surfaceContainerLow,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
     borderWidth: 1,
     borderColor: theme.colors.outlineVariant,
   },
@@ -547,8 +577,8 @@ const styles = StyleSheet.create({
   },
   memberInputWrapper: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: theme.colors.surfaceContainerLowest,
     borderRadius: theme.rounded.md,
     borderWidth: 1,
@@ -561,7 +591,7 @@ const styles = StyleSheet.create({
     ...theme.typography.bodyLg,
     color: theme.colors.onBackground,
     fontSize: 14,
-    height: '100%',
+    height: "100%",
   },
   meTag: {
     backgroundColor: theme.colors.surfaceContainerHigh,
@@ -578,19 +608,19 @@ const styles = StyleSheet.create({
   removeBtn: {
     width: 40,
     height: 40,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
   },
   addMemberBtn: {
     height: 52,
     borderRadius: theme.rounded.md,
     borderWidth: 1,
-    borderStyle: 'dashed',
+    borderStyle: "dashed",
     borderColor: theme.colors.outlineVariant,
     backgroundColor: theme.colors.surfaceContainerLow,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
     gap: 8,
     marginTop: theme.spacing.stackSm,
   },
@@ -600,13 +630,13 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   footer: {
-    position: 'absolute',
+    position: "absolute",
     bottom: 0,
     left: 0,
     right: 0,
     backgroundColor: theme.colors.surfaceContainerLowest,
     paddingHorizontal: theme.spacing.marginMobile,
-    paddingTop: 12,
+    paddingVertical: 12,
     borderTopWidth: 1,
     borderTopColor: theme.colors.outlineVariant,
     elevation: 8,
@@ -615,9 +645,9 @@ const styles = StyleSheet.create({
     height: 56,
     backgroundColor: theme.colors.primary,
     borderRadius: theme.rounded.full,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
     gap: 8,
   },
   saveBtnDisabled: {
@@ -627,6 +657,6 @@ const styles = StyleSheet.create({
     ...theme.typography.mobileAction,
     color: theme.colors.onPrimary,
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: "700",
   },
 });

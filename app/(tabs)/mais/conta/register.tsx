@@ -27,7 +27,7 @@ import {
   View,
 } from 'react-native';
 
-const Icon = require('@/assets/images/icon.png');
+const Icon = require('@/assets/images/icon-small.png');
 
 export default function Register() {
   const [name, setName] = useState('');
@@ -120,7 +120,7 @@ export default function Register() {
                 <TextInput
                   style={styles.input}
                   placeholder="Ex: Maria Joana"
-                  placeholderTextColor={theme.colors.outline}
+                  placeholderTextColor={theme.colors.placeholder}
                   value={name}
                   onChangeText={handleNameChange}
                 />
@@ -137,7 +137,7 @@ export default function Register() {
                 <TextInput
                   style={styles.inputPhone}
                   placeholder="9XX XXX XXX"
-                  placeholderTextColor={theme.colors.outline}
+                  placeholderTextColor={theme.colors.placeholder}
                   keyboardType="phone-pad"
                   value={phone}
                   onChangeText={handlePhoneChange}
@@ -155,7 +155,7 @@ export default function Register() {
                 <TextInput
                   style={styles.inputPin}
                   placeholder="• • • • • •"
-                  placeholderTextColor={theme.colors.outline}
+                  placeholderTextColor={theme.colors.placeholder}
                   keyboardType="number-pad"
                   secureTextEntry={!showPin}
                   value={pin}
@@ -187,7 +187,7 @@ export default function Register() {
                 <TextInput
                   style={styles.inputPin}
                   placeholder="• • • • • •"
-                  placeholderTextColor={theme.colors.outline}
+                  placeholderTextColor={theme.colors.placeholder}
                   keyboardType="number-pad"
                   secureTextEntry={!showPin}
                   value={confirmPin}

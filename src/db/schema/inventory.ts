@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { products } from "./products";
 
 export const stockMovements = sqliteTable('stock_movements', {
@@ -10,9 +10,16 @@ export const stockMovements = sqliteTable('stock_movements', {
     reason: text('reason'),
     relatedInvoiceId: text('related_invoice_id'),
     unitCost: real('unit_cost'),
+    /** Gastos da compra (transporte, carregador) — entram no custo por unidade. */
+    extraCost: real('extra_cost').notNull().default(0),
     reasonCategory: text('reason_category'),
     relatedExpenseId: text('related_expense_id'),
+    supplierId: text('supplier_id'),
 
     createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
     syncedAt: integer('synced_at', { mode: 'timestamp' }),
-})
+}, (t) => [
+    index('idx_stock_product').on(t.productId),
+    index('idx_stock_created').on(t.createdAt),
+    index('idx_stock_supplier').on(t.supplierId),
+])

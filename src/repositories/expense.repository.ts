@@ -1,5 +1,5 @@
 import { expenses } from '@/src/db/schema/index';
-import { and, desc, eq, gte, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, isNull, lte, sql } from 'drizzle-orm';
 import { ExpenseType } from '../constants/expense-categories';
 import { BaseRepository } from './base.repository';
 import { enqueueSync } from './sync-queue.helper';
@@ -60,13 +60,14 @@ export class ExpenseRepository extends BaseRepository<typeof expenses> {
     const rows = await this.db
       .select({ category: expenses.category, total: sql<number>`SUM(${expenses.amount})` })
       .from(expenses)
-      .where(and(eq(expenses.type, type), gte(expenses.createdAt, start)))
+      .where(and(isNull(expenses.deletedAt), eq(expenses.type, type), gte(expenses.createdAt, start)))
       .groupBy(expenses.category);
 
     return Object.fromEntries(rows.map((r) => [r.category, r.total]));
   }
 
-  async getTodayRecent(limit = 6) {
+  /** Todos os movimentos de hoje (sem limite). */
+  async getTodayRecent() {
     const start = new Date();
     start.setHours(0, 0, 0, 0);
 
@@ -74,8 +75,7 @@ export class ExpenseRepository extends BaseRepository<typeof expenses> {
       .select()
       .from(expenses)
       .where(and(isNull(expenses.deletedAt), gte(expenses.createdAt, start)))
-      .orderBy(desc(expenses.createdAt))
-      .limit(limit);
+      .orderBy(desc(expenses.createdAt));
   }
 
   async getTodayTotalByType(type: ExpenseType): Promise<number> {
@@ -103,5 +103,15 @@ export class ExpenseRepository extends BaseRepository<typeof expenses> {
       .where(and(isNull(expenses.deletedAt), gte(expenses.createdAt, start)));
 
     return { negocio: result?.negocio ?? 0, casa: result?.casa ?? 0 };
+  }
+
+  /** Movimentos (gastos, retiradas, entradas extra) entre duas datas, mais recentes primeiro. */
+  async getByRange(start: Date, end: Date) {
+    return this.db
+      .select()
+      .from(expenses)
+      .where(and(isNull(expenses.deletedAt), gte(expenses.createdAt, start), lte(expenses.createdAt, end)))
+      .orderBy(desc(expenses.createdAt))
+      .limit(500);
   }
 }

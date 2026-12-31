@@ -1,10 +1,14 @@
-import { ScreenHeader } from '@/src/components/ScreenHeader';
-import { Skeleton } from '@/src/components/Skeleton';
-import { SkeletonList } from '@/src/components/SkeletonList';
-import { theme } from '@/src/constants/theme';
-import { db } from '@/src/db/client';
-import { InvoiceRepository } from '@/src/repositories/invoice.repository';
-import { router, useFocusEffect } from 'expo-router';
+import { AppAlertModal } from "@/src/components/AppAlertModal";
+import { ScreenHeader } from "@/src/components/ScreenHeader";
+import { Skeleton } from "@/src/components/Skeleton";
+import { SkeletonList } from "@/src/components/SkeletonList";
+import { theme } from "@/src/constants/theme";
+import { db } from "@/src/db/client";
+import { InvoiceRepository } from "@/src/repositories/invoice.repository";
+import { usePullRefresh } from "@/src/hooks/usePullRefresh";
+import { debtReminderText, openWhatsApp } from "@/src/utils/whatsapp";
+import { router, useFocusEffect } from "expo-router";
+import ReanimatedSwipeable from "react-native-gesture-handler/ReanimatedSwipeable";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -12,18 +16,22 @@ import {
   Check,
   Clock,
   Filter,
-  Wallet
-} from 'lucide-react-native';
-import { useCallback, useState } from 'react';
+  Wallet,
+  CheckCheck,
+  MessageCircle,
+} from "lucide-react-native";
+import { useCallback, useRef, useState } from "react";
 import {
   FlatList,
   Image,
+  Alert,
   Modal,
   Pressable,
+  RefreshControl,
   StyleSheet,
   Text,
-  View
-} from 'react-native';
+  View,
+} from "react-native";
 
 const invoiceRepo = new InvoiceRepository(db);
 
@@ -39,17 +47,17 @@ type Debt = {
   oldestDebtDate: Date | string;
 };
 
-type SortOption = 'valor' | 'antiguidade' | 'nome';
+type SortOption = "valor" | "antiguidade" | "nome";
 
 const SORT_LABELS: Record<SortOption, string> = {
-  valor: 'Quem deve mais',
-  antiguidade: 'Dívida mais antiga',
-  nome: 'Nome (A-Z)',
+  valor: "Quem deve mais",
+  antiguidade: "Dívida mais antiga",
+  nome: "Nome (A-Z)",
 };
 
 // Helper isolado fora do componente
 const getInitials = (name: string) => {
-  const parts = name.trim().split(' ');
+  const parts = name.trim().split(" ");
   if (parts.length >= 2 && parts[0][0] && parts[1][0]) {
     return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
   }
@@ -58,9 +66,30 @@ const getInitials = (name: string) => {
 
 export default function Caderneta() {
   const [debts, setDebts] = useState<Debt[]>([]);
+  const swipeRefs = useRef<Record<string, { close: () => void } | null>>({});
   const [loading, setLoading] = useState(true);
-  const [sortBy, setSortBy] = useState<SortOption>('valor');
+  const [sortBy, setSortBy] = useState<SortOption>("valor");
   const [showSortMenu, setShowSortMenu] = useState(false);
+  // Deslizar um cliente: confirmar e marcar todas as suas dívidas como pagas.
+  const [confirmPay, setConfirmPay] = useState<Debt | null>(null);
+  const [paying, setPaying] = useState(false);
+
+  async function payAll(d: Debt) {
+    setPaying(true);
+    try {
+      const open = await invoiceRepo.getDebtsForCustomer(d.customerId);
+      for (const inv of open) {
+        const remaining = inv.total - inv.paidAmount;
+        if (remaining > 0) await invoiceRepo.registerPayment(inv.id, remaining);
+      }
+      setDebts((list) => list.filter((x) => x.customerId !== d.customerId));
+    } catch (e: any) {
+      Alert.alert("Erro", e?.message ?? "Não foi possível registar o pagamento.");
+    } finally {
+      setPaying(false);
+      setConfirmPay(null);
+    }
+  }
 
   useFocusEffect(
     useCallback(() => {
@@ -75,7 +104,7 @@ export default function Caderneta() {
           }
         })
         .catch((err) => {
-          console.error('Erro ao carregar dívidas:', err);
+          console.error("Erro ao carregar dívidas:", err);
         })
         .finally(() => {
           if (isMounted) setLoading(false);
@@ -84,12 +113,16 @@ export default function Caderneta() {
       return () => {
         isMounted = false;
       };
-    }, [])
+    }, []),
+  );
+
+  const { refreshing, onRefresh } = usePullRefresh(() =>
+    invoiceRepo.getDebtsByCustomer().then((d) => setDebts(d as Debt[])),
   );
 
   const sortedDebts = [...debts].sort((a, b) => {
-    if (sortBy === 'valor') return b.totalOwed - a.totalOwed;
-    if (sortBy === 'antiguidade') {
+    if (sortBy === "valor") return b.totalOwed - a.totalOwed;
+    if (sortBy === "antiguidade") {
       const timeA = new Date(a.oldestDebtDate).getTime();
       const timeB = new Date(b.oldestDebtDate).getTime();
       return timeA - timeB;
@@ -132,7 +165,10 @@ export default function Caderneta() {
         </View>
 
         <Pressable
-          style={({ pressed }) => [styles.filterBtn, pressed && { opacity: 0.8 }]}
+          style={({ pressed }) => [
+            styles.filterBtn,
+            pressed && { opacity: 0.8 },
+          ]}
           onPress={() => setShowSortMenu(true)}
         >
           <Filter size={16} color={theme.colors.onBackground} />
@@ -141,6 +177,7 @@ export default function Caderneta() {
       </View>
 
       <FlatList
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[theme.colors.primary]} />}
         keyboardShouldPersistTaps="handled"
         data={sortedDebts}
         keyExtractor={(item) => item.customerId}
@@ -154,7 +191,7 @@ export default function Caderneta() {
             </View>
 
             <Text style={styles.summaryValue}>
-              Kz {totalGeral.toLocaleString('pt-AO')}
+              Kz {totalGeral.toLocaleString("pt-AO")}
             </Text>
 
             <View style={styles.summaryDivider} />
@@ -177,6 +214,9 @@ export default function Caderneta() {
                 </Text>
               </View>
             </View>
+            {debts.length > 0 && (
+              <Text style={styles.swipeHint}>Desliza um cliente para a esquerda para marcar tudo como pago.</Text>
+            )}
           </View>
         }
         ListEmptyComponent={
@@ -191,33 +231,58 @@ export default function Caderneta() {
           </View>
         }
         renderItem={({ item }) => {
-          console.log(item);
-          
           const isOverdue = item.isOverdue;
 
           return (
+            <ReanimatedSwipeable
+              ref={(r) => {
+                swipeRefs.current[item.customerId] = r;
+              }}
+              containerStyle={styles.swipeContainer}
+              overshootRight={false}
+              rightThreshold={60}
+              renderRightActions={() => (
+                <View style={styles.swipeAction}>
+                  <CheckCheck size={24} color="#fff" />
+                  <Text style={styles.swipeActionText}>Pago</Text>
+                </View>
+              )}
+              onSwipeableOpen={() => {
+                swipeRefs.current[item.customerId]?.close();
+                setConfirmPay(item);
+              }}
+            >
             <Pressable
               style={({ pressed }) => [
                 styles.debtCard,
                 isOverdue && styles.debtCardOverdue,
                 pressed && { opacity: 0.92 },
               ]}
-              onPress={() => router.push(`/(tabs)/mais/caderneta/${item.customerId}`)}
+              onPress={() =>
+                router.push(`/(tabs)/mais/caderneta/${item.customerId}`)
+              }
             >
               {/* Cabeçalho do Cartão com Avatar e Status */}
               <View style={styles.cardHeader}>
                 <View style={styles.customerInfoRow}>
                   {item.customerPhotoUri ? (
-                    <Image source={{ uri: item.customerPhotoUri }} style={styles.avatarImage} />
+                    <Image
+                      source={{ uri: item.customerPhotoUri }}
+                      style={styles.avatarImage}
+                    />
                   ) : (
                     <View style={styles.avatarPlaceholder}>
-                      <Text style={styles.avatarText}>{getInitials(item.customerName)}</Text>
+                      <Text style={styles.avatarText}>
+                        {getInitials(item.customerName)}
+                      </Text>
                     </View>
                   )}
 
                   <View style={styles.customerTextDetails}>
                     <View style={styles.nameRow}>
-                      <Text style={styles.customerName}>{item.customerName}</Text>
+                      <Text style={styles.customerName}>
+                        {item.customerName}
+                      </Text>
                       {isOverdue && (
                         <View style={styles.overdueBadge}>
                           <Text style={styles.overdueBadgeText}>Vencido</Text>
@@ -229,7 +294,10 @@ export default function Caderneta() {
                       {isOverdue ? (
                         <AlertTriangle size={12} color={theme.colors.error} />
                       ) : (
-                        <Clock size={12} color={theme.colors.onSurfaceVariant} />
+                        <Clock
+                          size={12}
+                          color={theme.colors.onSurfaceVariant}
+                        />
                       )}
                       <Text
                         style={[
@@ -237,18 +305,18 @@ export default function Caderneta() {
                           isOverdue && styles.lastPurchaseTextOverdue,
                         ]}
                       >
-                        Última:{' '}
+                        Última:{" "}
                         {item.lastPurchaseDate
                           ? new Date(
-                              typeof item.lastPurchaseDate === 'number'
+                              typeof item.lastPurchaseDate === "number"
                                 ? item.lastPurchaseDate * 1000
-                                : item.lastPurchaseDate
-                            ).toLocaleDateString('pt-AO', {
-                              day: '2-digit',
-                              month: 'short',
-                              year: 'numeric',
+                                : item.lastPurchaseDate,
+                            ).toLocaleDateString("pt-AO", {
+                              day: "2-digit",
+                              month: "short",
+                              year: "numeric",
                             })
-                          : 'Sem data'}
+                          : "Sem data"}
                       </Text>
                     </View>
                   </View>
@@ -260,31 +328,66 @@ export default function Caderneta() {
                 <View>
                   <Text style={styles.owedLabel}>Dívida Atual</Text>
                   <Text style={styles.owedValue}>
-                    Kz {item.totalOwed.toLocaleString('pt-AO')}
+                    Kz {item.totalOwed.toLocaleString("pt-AO")}
                   </Text>
                 </View>
 
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                {!!item.customerPhone && (
+                  <Pressable
+                    style={({ pressed }) => [styles.whatsRound, pressed && { opacity: 0.85 }]}
+                    onPress={() =>
+                      openWhatsApp(item.customerPhone, debtReminderText(item.customerName, item.totalOwed))
+                    }
+                    hitSlop={6}
+                    accessibilityLabel="Lembrar no WhatsApp"
+                  >
+                    <MessageCircle size={20} color="#fff" />
+                  </Pressable>
+                )}
                 <Pressable
                   style={({ pressed }) => [
                     styles.payBtn,
                     pressed && { opacity: 0.85 },
                   ]}
                   onPress={() =>
-                    router.push(`/(tabs)/mais/caderneta/${item.customerId}?action=pay`)
+                    router.push(
+                      `/(tabs)/mais/caderneta/${item.customerId}?action=pay`,
+                    )
                   }
                 >
                   <Text style={styles.payBtnText}>Registar Pagamento</Text>
                 </Pressable>
+                </View>
               </View>
             </Pressable>
+            </ReanimatedSwipeable>
           );
         }}
       />
 
+      <AppAlertModal
+        visible={!!confirmPay}
+        type="success"
+        title={`${confirmPay?.customerName ?? ""} pagou tudo?`}
+        message={`Vais marcar Kz ${(confirmPay?.totalOwed ?? 0).toLocaleString("pt-AO")} como recebidos.`}
+        showCancel
+        confirmText={paying ? "A registar..." : "Sim, pagou"}
+        cancelText="Cancelar"
+        onCancel={() => !paying && setConfirmPay(null)}
+        onConfirm={() => confirmPay && !paying && payAll(confirmPay)}
+      />
+
       {/* Modal de Ordenação */}
       <Modal visible={showSortMenu} transparent animationType="fade">
-        <Pressable style={styles.modalOverlay} onPress={() => setShowSortMenu(false)}>
-          <Pressable style={styles.sortMenuBox} onPress={(e) => e.stopPropagation()}>
+        <Pressable
+          style={styles.modalOverlay}
+          onPress={() => setShowSortMenu(false)}
+        >
+          <Pressable
+            style={styles.sortMenuBox}
+            onPress={(e) => e.stopPropagation()}
+          >
             <Text style={styles.sortMenuTitle}>Ordenar por</Text>
             {(Object.keys(SORT_LABELS) as SortOption[]).map((option) => (
               <Pressable
@@ -296,7 +399,9 @@ export default function Caderneta() {
                 }}
               >
                 <Text style={styles.sortOptionText}>{SORT_LABELS[option]}</Text>
-                {sortBy === option && <Check size={18} color={theme.colors.primary} />}
+                {sortBy === option && (
+                  <Check size={18} color={theme.colors.primary} />
+                )}
               </Pressable>
             ))}
           </Pressable>
@@ -312,17 +417,18 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.background,
   },
   header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
     paddingHorizontal: theme.spacing.marginMobile,
     paddingTop: theme.spacing.stackLg,
     paddingBottom: theme.spacing.stackMd,
   },
   headerTitle: {
-    ...theme.typography.headlineLg,
+    fontSize: 16,
+    fontWeight: "700",
     color: theme.colors.onBackground,
-    fontSize: 22,
+    letterSpacing: -0.3,
   },
   headerSubtitle: {
     ...theme.typography.bodyMd,
@@ -330,8 +436,8 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   filterBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: theme.colors.surfaceContainerLow,
     paddingHorizontal: theme.spacing.stackSm,
     paddingVertical: 8,
@@ -358,8 +464,8 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.outlineVariant,
   },
   summaryHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: theme.spacing.stackSm,
   },
   summaryLabel: {
@@ -379,8 +485,8 @@ const styles = StyleSheet.create({
     marginVertical: theme.spacing.stackMd,
   },
   summaryStatsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    justifyContent: "space-between",
   },
   statBox: {
     flex: 1,
@@ -403,9 +509,35 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surfaceContainerLowest,
     borderRadius: theme.rounded.md,
     padding: theme.spacing.stackMd,
-    marginBottom: theme.spacing.stackMd,
     borderWidth: 1,
     borderColor: theme.colors.outlineVariant,
+  },
+  whatsRound: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: "#25D366",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  swipeContainer: { marginBottom: theme.spacing.stackMd },
+  swipeAction: {
+    width: 96,
+    marginLeft: 8,
+    borderRadius: theme.rounded.md,
+    backgroundColor: "#1B9E4B",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+  },
+  swipeActionText: { color: "#fff", fontSize: 13, fontWeight: "800" },
+  swipeHint: {
+    ...theme.typography.bodyMd,
+    color: theme.colors.onSurfaceVariant,
+    fontSize: 12,
+    textAlign: "center",
+    marginTop: -8,
+    marginBottom: theme.spacing.stackMd,
   },
   debtCardOverdue: {
     borderColor: theme.colors.errorContainer,
@@ -416,8 +548,8 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.stackMd,
   },
   customerInfoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: theme.spacing.stackMd,
   },
   avatarImage: {
@@ -430,8 +562,8 @@ const styles = StyleSheet.create({
     height: 44,
     borderRadius: theme.rounded.full,
     backgroundColor: theme.colors.surfaceContainerHigh,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
     borderWidth: 1,
     borderColor: theme.colors.outlineVariant,
   },
@@ -444,8 +576,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   nameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: theme.spacing.stackSm,
   },
   customerName: {
@@ -465,8 +597,8 @@ const styles = StyleSheet.create({
     fontSize: 10,
   },
   lastPurchaseRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 4,
     marginTop: 2,
   },
@@ -479,9 +611,9 @@ const styles = StyleSheet.create({
     color: theme.colors.error,
   },
   cardBody: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-end',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-end",
     borderTopWidth: 1,
     borderTopColor: theme.colors.surfaceContainer,
     paddingTop: theme.spacing.stackSm,
@@ -501,9 +633,9 @@ const styles = StyleSheet.create({
     height: 44,
     backgroundColor: theme.colors.primary,
     borderRadius: theme.rounded.default,
-    paddingHorizontal: theme.spacing.stackLg,
-    justifyContent: 'center',
-    alignItems: 'center',
+    paddingHorizontal: 14,
+    justifyContent: "center",
+    alignItems: "center",
   },
   payBtnText: {
     ...theme.typography.labelBold,
@@ -512,8 +644,8 @@ const styles = StyleSheet.create({
   },
   empty: {
     paddingVertical: 60,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
     gap: theme.spacing.stackSm,
   },
   emptyIconCircle: {
@@ -521,8 +653,8 @@ const styles = StyleSheet.create({
     height: 64,
     borderRadius: theme.rounded.full,
     backgroundColor: theme.colors.surfaceContainerLow,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
     marginBottom: theme.spacing.stackSm,
   },
   emptyTitle: {
@@ -532,42 +664,42 @@ const styles = StyleSheet.create({
   emptySubtext: {
     ...theme.typography.bodyMd,
     color: theme.colors.onSurfaceVariant,
-    textAlign: 'center',
+    textAlign: "center",
   },
   sortMenuBox: {
     backgroundColor: theme.colors.surfaceContainerLowest,
     borderRadius: 16,
     padding: 8,
-    width: '75%',
-    alignSelf: 'center',
+    width: "75%",
+    alignSelf: "center",
   },
   sortMenuTitle: {
     color: theme.colors.onSurfaceVariant,
     fontSize: 12,
-    fontWeight: '600',
-    textTransform: 'uppercase',
+    fontWeight: "600",
+    textTransform: "uppercase",
     padding: 12,
   },
   sortOption: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
     paddingVertical: 14,
     paddingHorizontal: 12,
   },
   sortOptionText: { color: theme.colors.onSurface, fontSize: 15 },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: "rgba(0,0,0,0.5)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   backBtn: {
     width: 40,
     height: 40,
     borderRadius: theme.rounded.full,
     backgroundColor: theme.colors.surfaceContainerLow,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
   },
 });

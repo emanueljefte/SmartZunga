@@ -83,6 +83,7 @@ export class KixikilaRepository {
                 trigger: {
                     type: Notifications.SchedulableTriggerInputTypes.DATE,
                     date: reminderDate,
+                    channelId: 'default',
                 },
             });
         }
@@ -102,7 +103,25 @@ export class KixikilaRepository {
                     .from(kixikilaMembers)
                     .where(eq(kixikilaMembers.groupId, g.id));
 
-                return { ...g, membersCount: result?.count ?? 0 };
+                // Extras só para apresentar o grupo (nomes dos membros e próxima data).
+                const names = await this.db
+                    .select({ name: kixikilaMembers.name })
+                    .from(kixikilaMembers)
+                    .where(eq(kixikilaMembers.groupId, g.id))
+                    .orderBy(kixikilaMembers.turnOrder)
+                    .limit(5);
+                const [openRound] = await this.db
+                    .select({ dueDate: kixikilaRounds.dueDate })
+                    .from(kixikilaRounds)
+                    .where(and(eq(kixikilaRounds.groupId, g.id), eq(kixikilaRounds.status, 'aberta')))
+                    .limit(1);
+
+                return {
+                    ...g,
+                    membersCount: result?.count ?? 0,
+                    memberNames: names.map((n) => n.name),
+                    nextDue: openRound?.dueDate ?? null,
+                };
             })
         );
 

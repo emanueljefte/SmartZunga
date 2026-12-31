@@ -9,7 +9,10 @@ const DB_NAME = 'zungueira.db';
 let isReady = false;
 const readyListeners: (() => void)[] = [];
 
-const sqlite = openDatabaseSync(DB_NAME, { enableChangeListener: true });
+export const sqlite = openDatabaseSync(DB_NAME, { enableChangeListener: true });
+
+// WAL: leituras não bloqueiam escritas (lista a carregar enquanto se emite fatura).
+sqlite.execSync('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
 
 export const db: ExpoSQLiteDatabase<typeof schema> = drizzle(sqlite, { schema });
 

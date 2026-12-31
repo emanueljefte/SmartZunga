@@ -1,5 +1,7 @@
 import { theme } from '@/src/constants/theme';
+import { askPermissionOnce, consumePendingRoute, markAppReady, refreshScheduledNotifications, setupNotificationChannel } from '@/src/repositories/notifications.repository';
 import { Href, router, Tabs } from 'expo-router';
+import { useEffect } from 'react';
 import { FileText, Home, Menu, Package, Wallet } from 'lucide-react-native';
 import { Platform, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -14,6 +16,17 @@ function resetToRoot(path: Href) {
 
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
+
+  useEffect(() => {
+    markAppReady();
+    // Toque numa notificação com a app fechada: vai agora para a tela certa.
+    const pending = consumePendingRoute();
+    if (pending) setTimeout(() => router.push(pending as any), 350);
+    setupNotificationChannel()
+      .then(askPermissionOnce)
+      .then(refreshScheduledNotifications)
+      .catch(() => {});
+  }, []);
 
   return (
     <Tabs

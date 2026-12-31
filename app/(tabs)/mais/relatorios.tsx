@@ -1,19 +1,43 @@
-import { CATEGORY_COLORS, getCategoryIcon, getCategoryLabel } from '@/src/constants/expense-categories';
-import { theme } from '@/src/constants/theme';
+import { ReportExtras } from "@/src/components/ReportExtras";
+import {
+  CATEGORY_COLORS,
+  getCategoryIcon,
+  getCategoryLabel,
+} from "@/src/constants/expense-categories";
+import { theme } from "@/src/constants/theme";
+import { usePullRefresh } from "@/src/hooks/usePullRefresh";
+import { openWhatsApp } from "@/src/utils/whatsapp";
 import {
   getExpensesByCategory,
   getGrowthPercentage,
   getTopProducts,
   getWorkingCapital,
   type PeriodType,
-} from '@/src/repositories/reports.repository';
-import * as Print from 'expo-print';
-import { router, useFocusEffect } from 'expo-router';
-import * as Sharing from 'expo-sharing';
-import { ArrowLeft, ChevronLeft, ChevronRight, Download, ShoppingBag, TrendingUp } from 'lucide-react-native';
-import { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import Svg, { Rect } from 'react-native-svg';
+} from "@/src/repositories/reports.repository";
+import * as Print from "expo-print";
+import { router, useFocusEffect } from "expo-router";
+import * as Sharing from "expo-sharing";
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  MessageCircle,
+  ShoppingBag,
+  TrendingUp,
+} from "lucide-react-native";
+import { useCallback, useMemo, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import Svg, { Rect } from "react-native-svg";
 
 type Summary = {
   totalExtra: number;
@@ -27,13 +51,18 @@ type Summary = {
   salesProfit: number;
 };
 
-type TopProduct = { productId: string; name: string; totalQuantity: number; totalRevenue: number };
+type TopProduct = {
+  productId: string;
+  name: string;
+  totalQuantity: number;
+  totalRevenue: number;
+};
 type CategoryExpense = { category: string; total: number };
 
 const PERIODS: { value: PeriodType; label: string }[] = [
-  { value: 'hoje', label: 'Hoje' },
-  { value: 'semana', label: 'Esta Semana' },
-  { value: 'mes', label: 'Este Mês' },
+  { value: "hoje", label: "Hoje" },
+  { value: "semana", label: "Esta Semana" },
+  { value: "mes", label: "Este Mês" },
 ];
 
 const EMPTY_SUMMARY: Summary = {
@@ -49,8 +78,15 @@ const EMPTY_SUMMARY: Summary = {
 };
 
 // Componente do Gráfico de Distribuição por Segmentos
-function DistributionBarChart({ items }: { items: { total: number; color: string }[] }) {
-  const totalSum = useMemo(() => items.reduce((acc, curr) => acc + curr.total, 0), [items]);
+function DistributionBarChart({
+  items,
+}: {
+  items: { total: number; color: string }[];
+}) {
+  const totalSum = useMemo(
+    () => items.reduce((acc, curr) => acc + curr.total, 0),
+    [items],
+  );
 
   if (totalSum === 0) return null;
 
@@ -82,11 +118,13 @@ function DistributionBarChart({ items }: { items: { total: number; color: string
 }
 
 export default function Relatorios() {
-  const [period, setPeriod] = useState<PeriodType>('semana');
+  const [period, setPeriod] = useState<PeriodType>("semana");
   const [summary, setSummary] = useState<Summary>(EMPTY_SUMMARY);
   const [growth, setGrowth] = useState<number | null>(null);
   const [topProducts, setTopProducts] = useState<TopProduct[]>([]);
-  const [expensesByCategory, setExpensesByCategory] = useState<CategoryExpense[]>([]);
+  const [expensesByCategory, setExpensesByCategory] = useState<
+    CategoryExpense[]
+  >([]);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
@@ -118,9 +156,9 @@ export default function Relatorios() {
 
   // Nome do mês formatado em português (Ex: "Setembro de 2026")
   const formattedMonthLabel = useMemo(() => {
-    const rawLabel = selectedDate.toLocaleDateString('pt-AO', {
-      month: 'long',
-      year: 'numeric',
+    const rawLabel = selectedDate.toLocaleDateString("pt-AO", {
+      month: "long",
+      year: "numeric",
     });
     return rawLabel.charAt(0).toUpperCase() + rawLabel.slice(1);
   }, [selectedDate]);
@@ -145,14 +183,14 @@ export default function Relatorios() {
           setExpensesByCategory(byCategory);
         }
       } catch (error) {
-        console.error('Erro ao carregar dados do relatório:', error);
+        console.error("Erro ao carregar dados do relatório:", error);
       } finally {
         if (isMounted) {
           setLoading(false);
         }
       }
     },
-    [period, selectedDate]
+    [period, selectedDate],
   );
 
   useFocusEffect(
@@ -163,12 +201,21 @@ export default function Relatorios() {
       return () => {
         isMounted = false;
       };
-    }, [loadData])
+    }, [loadData]),
   );
 
-  const maxExpenseTotal = Math.max(...expensesByCategory.map((e) => e.total), 1);
-  const totalExpenseSum = useMemo(() => expensesByCategory.reduce((acc, curr) => acc + curr.total, 0), [expensesByCategory]);
-  const totalProductsRevenue = useMemo(() => topProducts.reduce((acc, curr) => acc + curr.totalRevenue, 0), [topProducts]);
+  const maxExpenseTotal = Math.max(
+    ...expensesByCategory.map((e) => e.total),
+    1,
+  );
+  const totalExpenseSum = useMemo(
+    () => expensesByCategory.reduce((acc, curr) => acc + curr.total, 0),
+    [expensesByCategory],
+  );
+  const totalProductsRevenue = useMemo(
+    () => topProducts.reduce((acc, curr) => acc + curr.totalRevenue, 0),
+    [topProducts],
+  );
 
   // Cálculo Sanitizado e Preciso da Margem de Lucro (%)
   const profitMargin = useMemo(() => {
@@ -176,7 +223,7 @@ export default function Relatorios() {
     const netProfit = summary.netProfit;
 
     if (totalRevenue <= 0 || netProfit <= 0) {
-      return '0.0';
+      return "0.0";
     }
 
     const margin = (netProfit / totalRevenue) * 100;
@@ -193,12 +240,33 @@ export default function Relatorios() {
     }));
   }, [expensesByCategory]);
 
+  const { refreshing, onRefresh } = usePullRefresh(async () => {
+    await loadData(true);
+  });
+
+  const handleShareWhatsApp = () => {
+    const periodLabel = PERIODS.find((p) => p.value === period)?.label ?? period;
+    const k = (n: number) => `Kz ${Math.round(n).toLocaleString("pt-AO")}`;
+    const lines = [
+      `*Resumo — ${periodLabel}* (${formattedMonthLabel})`,
+      `Recebido: ${k(summary.cashReceived)}`,
+      `Lucro líquido: ${k(summary.netProfit)}`,
+      `Dinheiro do negócio: ${k(summary.workingCapital)}`,
+    ];
+    if (topProducts.length > 0) {
+      lines.push("", "Mais vendidos:");
+      topProducts.slice(0, 3).forEach((tp, i) => lines.push(`${i + 1}. ${tp.name}`));
+    }
+    openWhatsApp(null, lines.join("\n"));
+  };
+
   const handleExportPDF = async () => {
     if (exporting) return;
     setExporting(true);
 
     try {
-      const periodLabel = PERIODS.find((p) => p.value === period)?.label ?? period;
+      const periodLabel =
+        PERIODS.find((p) => p.value === period)?.label ?? period;
 
       const htmlContent = `
         <!DOCTYPE html>
@@ -226,15 +294,15 @@ export default function Relatorios() {
             <div class="card-grid">
               <div class="card">
                 <div class="card-title">DINHEIRO RECEBIDO</div>
-                <div class="card-value">Kz ${summary.cashReceived.toLocaleString('pt-AO')}</div>
+                <div class="card-value">Kz ${summary.cashReceived.toLocaleString("pt-AO")}</div>
               </div>
               <div class="card">
                 <div class="card-title">LUCRO LÍQUIDO (${profitMargin}%)</div>
-                <div class="card-value">Kz ${summary.netProfit.toLocaleString('pt-AO')}</div>
+                <div class="card-value">Kz ${summary.netProfit.toLocaleString("pt-AO")}</div>
               </div>
               <div class="card">
                 <div class="card-title">DINHEIRO DO NEGÓCIO</div>
-                <div class="card-value">Kz ${summary.workingCapital.toLocaleString('pt-AO')}</div>
+                <div class="card-value">Kz ${summary.workingCapital.toLocaleString("pt-AO")}</div>
               </div>
             </div>
 
@@ -249,14 +317,14 @@ export default function Relatorios() {
                        ${expensesByCategory
                          .map(
                            (e) =>
-                             `<tr><td>${getCategoryLabel('gasto', e.category).replace(/^[-\s]+/, '')}</td><td>Kz ${e.total.toLocaleString(
-                               'pt-AO'
-                             )}</td></tr>`
+                             `<tr><td>${getCategoryLabel("gasto", e.category).replace(/^[-\s]+/, "")}</td><td>Kz ${e.total.toLocaleString(
+                               "pt-AO",
+                             )}</td></tr>`,
                          )
-                         .join('')}
+                         .join("")}
                      </tbody>
                    </table>`
-                : ''
+                : ""
             }
 
             ${
@@ -271,23 +339,26 @@ export default function Relatorios() {
                          .map(
                            (p) =>
                              `<tr><td>${p.name}</td><td>${p.totalQuantity}</td><td>Kz ${p.totalRevenue.toLocaleString(
-                               'pt-AO'
-                             )}</td></tr>`
+                               "pt-AO",
+                             )}</td></tr>`,
                          )
-                         .join('')}
+                         .join("")}
                      </tbody>
                    </table>`
-                : ''
+                : ""
             }
           </body>
         </html>
       `;
 
       const { uri } = await Print.printToFileAsync({ html: htmlContent });
-      await Sharing.shareAsync(uri, { UTI: '.pdf', mimeType: 'application/pdf' });
+      await Sharing.shareAsync(uri, {
+        UTI: ".pdf",
+        mimeType: "application/pdf",
+      });
     } catch (error) {
-      console.error('Erro ao exportar PDF:', error);
-      Alert.alert('Erro', 'Não foi possível gerar o PDF do relatório.');
+      console.error("Erro ao exportar PDF:", error);
+      Alert.alert("Erro", "Não foi possível gerar o PDF do relatório.");
     } finally {
       setExporting(false);
     }
@@ -298,16 +369,33 @@ export default function Relatorios() {
       {/* Top Header */}
       <View style={styles.header}>
         <Pressable
-          style={({ pressed }) => [styles.headerUserBtn, pressed && { opacity: 0.8 }]}
+          style={({ pressed }) => [
+            styles.headerUserBtn,
+            pressed && { opacity: 0.8 },
+          ]}
           onPress={() => router.back()}
           hitSlop={12}
         >
           <ArrowLeft size={22} color={theme.colors.onBackground} />
         </Pressable>
-        <Text style={styles.headerBrandTitle}>Relatórios</Text>
+        <Text style={[styles.headerTitle, { marginLeft: 12 }]}>Relatórios</Text>
 
         <Pressable
-          style={({ pressed }) => [styles.headerPdfBtn, pressed && { opacity: 0.7 }]}
+          style={({ pressed }) => [
+            styles.headerPdfBtn,
+            { marginLeft: "auto", marginRight: 8 },
+            pressed && { opacity: 0.7 },
+          ]}
+          onPress={handleShareWhatsApp}
+          hitSlop={10}
+        >
+          <MessageCircle size={20} color="#25D366" />
+        </Pressable>
+        <Pressable
+          style={({ pressed }) => [
+            styles.headerPdfBtn,
+            pressed && { opacity: 0.7 },
+          ]}
           onPress={handleExportPDF}
           disabled={exporting}
           hitSlop={10}
@@ -321,6 +409,7 @@ export default function Relatorios() {
       </View>
 
       <ScrollView
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[theme.colors.primary]} />}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
@@ -331,13 +420,21 @@ export default function Relatorios() {
             {PERIODS.map((p) => (
               <Pressable
                 key={p.value}
-                style={[styles.periodChip, period === p.value && styles.periodChipActive]}
+                style={[
+                  styles.periodChip,
+                  period === p.value && styles.periodChipActive,
+                ]}
                 onPress={() => {
                   setPeriod(p.value);
                   setSelectedDate(new Date());
                 }}
               >
-                <Text style={[styles.periodChipText, period === p.value && styles.periodChipTextActive]}>
+                <Text
+                  style={[
+                    styles.periodChipText,
+                    period === p.value && styles.periodChipTextActive,
+                  ]}
+                >
                   {p.label}
                 </Text>
               </Pressable>
@@ -346,12 +443,15 @@ export default function Relatorios() {
         </View>
 
         {/* Controlo de Navegação quando o filtro for 'mes' */}
-        {period === 'mes' && (
+        {period === "mes" && (
           <View style={styles.monthSelectorRow}>
             <Pressable
               onPress={handlePreviousMonth}
               hitSlop={12}
-              style={({ pressed }) => [styles.navBtn, pressed && styles.navBtnPressed]}
+              style={({ pressed }) => [
+                styles.navBtn,
+                pressed && styles.navBtnPressed,
+              ]}
             >
               <ChevronLeft size={20} color={theme.colors.onBackground} />
             </Pressable>
@@ -370,7 +470,11 @@ export default function Relatorios() {
             >
               <ChevronRight
                 size={20}
-                color={isCurrentMonth ? theme.colors.outline : theme.colors.onBackground}
+                color={
+                  isCurrentMonth
+                    ? theme.colors.outline
+                    : theme.colors.onBackground
+                }
               />
             </Pressable>
           </View>
@@ -391,7 +495,7 @@ export default function Relatorios() {
 
               <View style={styles.heroValueRow}>
                 <Text style={styles.heroValue}>
-                  Kz {summary.cashReceived.toLocaleString('pt-AO')}
+                  Kz {summary.cashReceived.toLocaleString("pt-AO")}
                 </Text>
                 {growth === null ? (
                   <Text style={styles.growthNeutralText}>Sem histórico</Text>
@@ -408,7 +512,7 @@ export default function Relatorios() {
                         growth < 0 && styles.growthBadgeTextNegative,
                       ]}
                     >
-                      {growth > 0 ? '↑' : '↓'} {Math.abs(growth)}%
+                      {growth > 0 ? "↑" : "↓"} {Math.abs(growth)}%
                     </Text>
                   </View>
                 ) : (
@@ -426,15 +530,25 @@ export default function Relatorios() {
                     <Text style={styles.marginBadgeText}>{profitMargin}%</Text>
                   </View>
                 </View>
-                <Text style={styles.metricValueProfit} numberOfLines={1} adjustsFontSizeToFit>
-                  Kz {summary.netProfit.toLocaleString('pt-AO')}
+                <Text
+                  style={styles.metricValueProfit}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                >
+                  Kz {summary.netProfit.toLocaleString("pt-AO")}
                 </Text>
               </View>
 
               <View style={[styles.metricCard, styles.metricCardWorking]}>
-                <Text style={styles.metricLabelWorking}>DINHEIRO DO NEGÓCIO</Text>
-                <Text style={styles.metricValueWorking} numberOfLines={1} adjustsFontSizeToFit>
-                  Kz {summary.workingCapital.toLocaleString('pt-AO')}
+                <Text style={styles.metricLabelWorking}>
+                  DINHEIRO DO NEGÓCIO
+                </Text>
+                <Text
+                  style={styles.metricValueWorking}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                >
+                  Kz {summary.workingCapital.toLocaleString("pt-AO")}
                 </Text>
               </View>
             </View>
@@ -448,13 +562,19 @@ export default function Relatorios() {
 
                   {expensesByCategory.map((expense) => {
                     const barWidth = `${(expense.total / maxExpenseTotal) * 100}%`;
-                    const percentOfTotal = totalExpenseSum > 0
-                      ? ((expense.total / totalExpenseSum) * 100).toFixed(0)
-                      : '0';
-                    const Icon = getCategoryIcon('gasto', expense.category);
-                    const color = CATEGORY_COLORS[expense.category] ?? theme.colors.tertiary;
+                    const percentOfTotal =
+                      totalExpenseSum > 0
+                        ? ((expense.total / totalExpenseSum) * 100).toFixed(0)
+                        : "0";
+                    const Icon = getCategoryIcon("gasto", expense.category);
+                    const color =
+                      CATEGORY_COLORS[expense.category] ??
+                      theme.colors.tertiary;
 
-                    const cleanCategoryName = getCategoryLabel('gasto', expense.category).replace(/^[-\s]+/, '');
+                    const cleanCategoryName = getCategoryLabel(
+                      "gasto",
+                      expense.category,
+                    ).replace(/^[-\s]+/, "");
 
                     return (
                       <View key={expense.category} style={styles.expenseItem}>
@@ -467,9 +587,11 @@ export default function Relatorios() {
                           </View>
                           <View style={styles.expenseValueGroup}>
                             <Text style={styles.expenseAmountText}>
-                              Kz {expense.total.toLocaleString('pt-AO')}
+                              Kz {expense.total.toLocaleString("pt-AO")}
                             </Text>
-                            <Text style={styles.expensePercentText}>{percentOfTotal}%</Text>
+                            <Text style={styles.expensePercentText}>
+                              {percentOfTotal}%
+                            </Text>
                           </View>
                         </View>
 
@@ -477,7 +599,10 @@ export default function Relatorios() {
                           <View
                             style={[
                               styles.expenseBarFill,
-                              { width: barWidth as any, backgroundColor: color },
+                              {
+                                width: barWidth as any,
+                                backgroundColor: color,
+                              },
                             ]}
                           />
                         </View>
@@ -494,9 +619,10 @@ export default function Relatorios() {
                 <Text style={styles.sectionTitle}>Top Produtos</Text>
                 <View style={styles.topProductsList}>
                   {topProducts.map((product) => {
-                    const productShareNum = totalProductsRevenue > 0
-                      ? (product.totalRevenue / totalProductsRevenue) * 100
-                      : 0;
+                    const productShareNum =
+                      totalProductsRevenue > 0
+                        ? (product.totalRevenue / totalProductsRevenue) * 100
+                        : 0;
                     const productShare = productShareNum.toFixed(0);
                     const productBarWidth = `${productShareNum}%`;
 
@@ -504,19 +630,29 @@ export default function Relatorios() {
                       <View key={product.productId} style={styles.productCard}>
                         <View style={styles.productTopRow}>
                           <View style={styles.productIconBox}>
-                            <ShoppingBag size={20} color={theme.colors.primaryFixedDim} />
+                            <ShoppingBag
+                              size={20}
+                              color={theme.colors.primaryFixedDim}
+                            />
                           </View>
                           <View style={styles.productInfo}>
-                            <Text style={styles.productName}>{product.name}</Text>
+                            <Text style={styles.productName}>
+                              {product.name}
+                            </Text>
                             <Text style={styles.productMeta}>
-                              {product.totalQuantity} {product.totalQuantity === 1 ? 'vendido' : 'vendidos'}
+                              {product.totalQuantity}{" "}
+                              {product.totalQuantity === 1
+                                ? "vendido"
+                                : "vendidos"}
                             </Text>
                           </View>
                           <View style={styles.productRevenueContainer}>
                             <Text style={styles.productRevenue}>
-                              Kz {product.totalRevenue.toLocaleString('pt-AO')}
+                              Kz {product.totalRevenue.toLocaleString("pt-AO")}
                             </Text>
-                            <Text style={styles.productPercentText}>{productShare}% do total</Text>
+                            <Text style={styles.productPercentText}>
+                              {productShare}% do total
+                            </Text>
                           </View>
                         </View>
 
@@ -535,12 +671,16 @@ export default function Relatorios() {
               </>
             )}
 
+            <ReportExtras filter={{ period, date: selectedDate }} />
+
             {/* Empty State */}
             {expensesByCategory.length === 0 &&
               topProducts.length === 0 &&
               summary.cashReceived === 0 && (
                 <View style={styles.emptyState}>
-                  <Text style={styles.emptyText}>Ainda sem movimentos neste período</Text>
+                  <Text style={styles.emptyText}>
+                    Ainda sem movimentos neste período
+                  </Text>
                 </View>
               )}
           </>
@@ -556,9 +696,9 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.background,
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     paddingHorizontal: theme.spacing.marginMobile,
     paddingTop: theme.spacing.stackLg,
     paddingBottom: theme.spacing.stackMd,
@@ -570,22 +710,22 @@ const styles = StyleSheet.create({
     height: 38,
     borderRadius: theme.rounded.full,
     backgroundColor: theme.colors.surfaceContainerLow,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
   },
-  headerBrandTitle: {
-    ...theme.typography.headlineLg,
+  headerTitle: {
+    fontSize: 16,
+    fontWeight: "700",
     color: theme.colors.onBackground,
-    fontSize: 22,
-    fontWeight: '800',
+    letterSpacing: -0.3,
   },
   headerPdfBtn: {
     width: 38,
     height: 38,
     borderRadius: theme.rounded.full,
     backgroundColor: theme.colors.surfaceContainerLow,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
   },
   content: {
     paddingHorizontal: theme.spacing.marginMobile,
@@ -593,13 +733,13 @@ const styles = StyleSheet.create({
     paddingBottom: 40,
   },
   topSectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
     marginBottom: theme.spacing.stackMd,
   },
   periodRow: {
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 8,
   },
   periodChip: {
@@ -617,15 +757,15 @@ const styles = StyleSheet.create({
   periodChipText: {
     color: theme.colors.onSurfaceVariant,
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   periodChipTextActive: {
     color: theme.colors.onPrimary,
   },
   monthSelectorRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     backgroundColor: theme.colors.surfaceContainerLow,
     borderRadius: theme.rounded.md,
     paddingHorizontal: theme.spacing.gutter,
@@ -639,8 +779,8 @@ const styles = StyleSheet.create({
     height: 40,
     borderRadius: theme.rounded.default,
     backgroundColor: theme.colors.surfaceContainerHighest,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     borderWidth: 1,
     borderColor: theme.colors.outlineVariant,
   },
@@ -658,8 +798,8 @@ const styles = StyleSheet.create({
   },
   loadingContainer: {
     paddingVertical: 60,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   heroCard: {
     backgroundColor: theme.colors.surfaceContainerLowest,
@@ -670,8 +810,8 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.stackMd,
   },
   heroHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 6,
     marginBottom: 8,
   },
@@ -682,18 +822,18 @@ const styles = StyleSheet.create({
     letterSpacing: 0.8,
   },
   heroValueRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
   },
   heroValue: {
     ...theme.typography.headlineLg,
     color: theme.colors.onBackground,
     fontSize: 26,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   growthBadge: {
-    backgroundColor: 'rgba(74, 222, 128, 0.15)',
+    backgroundColor: "rgba(74, 222, 128, 0.15)",
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: theme.rounded.full,
@@ -714,7 +854,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   metricsGrid: {
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: theme.spacing.stackMd,
     marginBottom: theme.spacing.stackLg,
   },
@@ -725,9 +865,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   metricHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
     marginBottom: 8,
     gap: 4,
   },
@@ -743,21 +883,21 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   marginBadge: {
-    backgroundColor: 'rgba(74, 222, 128, 0.15)',
+    backgroundColor: "rgba(74, 222, 128, 0.15)",
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: theme.rounded.sm,
   },
   marginBadgeText: {
     fontSize: 10,
-    fontWeight: '700',
+    fontWeight: "700",
     color: theme.colors.primary,
   },
   metricValueProfit: {
     ...theme.typography.headlineLg,
     color: theme.colors.primary,
     fontSize: 17,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   metricCardWorking: {
     backgroundColor: theme.colors.surfaceContainerLowest,
@@ -774,19 +914,19 @@ const styles = StyleSheet.create({
     ...theme.typography.headlineLg,
     color: theme.colors.tertiary,
     fontSize: 17,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   sectionTitle: {
     ...theme.typography.headlineLg,
     color: theme.colors.onBackground,
     fontSize: 18,
-    fontWeight: '800',
+    fontWeight: "800",
     marginBottom: theme.spacing.stackMd,
   },
   chartContainer: {
     marginBottom: 8,
     borderRadius: 6,
-    overflow: 'hidden',
+    overflow: "hidden",
   },
   expensesCard: {
     backgroundColor: theme.colors.surfaceContainerLowest,
@@ -801,24 +941,24 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   expenseHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
   },
   expenseLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 8,
   },
   expenseCategoryName: {
     ...theme.typography.headlineMd,
     color: theme.colors.onBackground,
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   expenseValueGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 8,
   },
   expenseAmountText: {
@@ -828,17 +968,17 @@ const styles = StyleSheet.create({
   },
   expensePercentText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: "600",
     color: theme.colors.onSurfaceVariant,
   },
   expenseBarTrack: {
     height: 6,
     backgroundColor: theme.colors.surfaceContainerHigh,
     borderRadius: theme.rounded.full,
-    overflow: 'hidden',
+    overflow: "hidden",
   },
   expenseBarFill: {
-    height: '100%',
+    height: "100%",
     borderRadius: theme.rounded.full,
   },
   topProductsList: {
@@ -853,16 +993,16 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   productTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
   },
   productIconBox: {
     width: 40,
     height: 40,
     borderRadius: theme.rounded.md,
     backgroundColor: theme.colors.surfaceContainerLow,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
     marginRight: theme.spacing.stackMd,
   },
   productInfo: {
@@ -872,7 +1012,7 @@ const styles = StyleSheet.create({
     ...theme.typography.headlineMd,
     color: theme.colors.onBackground,
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   productMeta: {
     ...theme.typography.bodyMd,
@@ -881,13 +1021,13 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   productRevenueContainer: {
-    alignItems: 'flex-end',
+    alignItems: "flex-end",
   },
   productRevenue: {
     ...theme.typography.headlineLg,
     color: theme.colors.onBackground,
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: "800",
   },
   productPercentText: {
     fontSize: 11,
@@ -898,15 +1038,15 @@ const styles = StyleSheet.create({
     height: 4,
     backgroundColor: theme.colors.surfaceContainerHigh,
     borderRadius: theme.rounded.full,
-    overflow: 'hidden',
+    overflow: "hidden",
   },
   productBarFill: {
-    height: '100%',
+    height: "100%",
     backgroundColor: theme.colors.primary,
     borderRadius: theme.rounded.full,
   },
   emptyState: {
-    alignItems: 'center',
+    alignItems: "center",
     paddingVertical: 40,
   },
   emptyText: {

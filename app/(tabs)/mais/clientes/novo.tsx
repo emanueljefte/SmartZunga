@@ -1,11 +1,12 @@
-import { DismissKeyboardView } from '@/src/components/DismissKeyboardView';
-import { theme } from '@/src/constants/theme';
-import { db } from '@/src/db/client';
-import { CustomerRepository } from '@/src/repositories/customer.repository';
-import { formatAngolaPhone, isValidAngolaPhone } from '@/src/utils/validation';
-import { router, useLocalSearchParams } from 'expo-router';
-import { ArrowLeft, Check, Phone, Truck, User } from 'lucide-react-native';
-import { useState } from 'react';
+import { DismissKeyboardView } from "@/src/components/DismissKeyboardView";
+import { ScreenHeader } from "@/src/components/ScreenHeader";
+import { theme } from "@/src/constants/theme";
+import { db } from "@/src/db/client";
+import { CustomerRepository } from "@/src/repositories/customer.repository";
+import { formatAngolaPhone, isValidAngolaPhone } from "@/src/utils/validation";
+import { router, useLocalSearchParams } from "expo-router";
+import { Check, Phone, Truck, User } from "lucide-react-native";
+import { useState } from "react";
 import {
   Alert,
   KeyboardAvoidingView,
@@ -16,23 +17,28 @@ import {
   Text,
   TextInput,
   View,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 const customerRepo = new CustomerRepository(db);
 
 export default function NovoClienteFornecedor() {
   const insets = useSafeAreaInsets();
-  const { type: initialType } = useLocalSearchParams<{ type?: 'cliente' | 'fornecedor' }>();
-  const [type, setType] = useState<'cliente' | 'fornecedor'>(initialType ?? 'cliente');
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
+  const { type: initialType } = useLocalSearchParams<{
+    type?: "cliente" | "fornecedor";
+  }>();
+  const [type, setType] = useState<"cliente" | "fornecedor">(
+    initialType ?? "cliente",
+  );
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
   const [saving, setSaving] = useState(false);
 
   // Regra de validação: nome deve ter pelo menos 2 caracteres alfabéticos
   const isNameValid = name.trim().length >= 2;
   const phoneError = phone.length > 0 && !isValidAngolaPhone(phone);
-  const canSave = isNameValid && (phone.length === 0 || isValidAngolaPhone(phone));
+  const canSave =
+    isNameValid && (phone.length === 0 || isValidAngolaPhone(phone));
 
   async function handleSave() {
     if (!canSave || saving) return;
@@ -42,18 +48,18 @@ export default function NovoClienteFornecedor() {
       await customerRepo.create({
         type,
         name: name.trim(),
-        phone: phone.length > 0 ? phone.replace(/\D/g, '') : undefined,
+        phone: phone.length > 0 ? phone.replace(/\D/g, "") : undefined,
       });
       router.back();
     } catch {
-      Alert.alert('Erro', 'Não foi possível guardar o contacto.');
+      Alert.alert("Erro", "Não foi possível guardar o contacto.");
       setSaving(false);
     }
   }
 
   // Sanitiza a entrada em tempo real, eliminando dígitos e caracteres especiais
   function handleNameChange(text: string) {
-    const lettersOnly = text.replace(/[^A-Za-zÀ-ÖØ-öø-ÿ'\s]/g, '');
+    const lettersOnly = text.replace(/[^A-Za-zÀ-ÖØ-öø-ÿ'\s]/g, "");
     setName(lettersOnly);
   }
 
@@ -65,20 +71,15 @@ export default function NovoClienteFornecedor() {
     <DismissKeyboardView>
       <KeyboardAvoidingView
         style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
-        {/* 1. Header do Ecrã ajustado com Safe Area Insets */}
         <View
-          style={[
-            styles.header,
-            { paddingTop: Math.max(insets.top, 16) },
-          ]}
+          style={{
+            paddingTop: insets.top,
+            backgroundColor: theme.colors.background,
+          }}
         >
-          <Pressable style={styles.backBtn} onPress={() => router.back()} hitSlop={12}>
-            <ArrowLeft size={22} color={theme.colors.onBackground} />
-          </Pressable>
-          <Text style={styles.headerTitle}>Novo Contacto</Text>
-          <View style={{ width: 40 }} />
+          <ScreenHeader title="Novo Contacto" />
         </View>
 
         <ScrollView
@@ -93,27 +94,51 @@ export default function NovoClienteFornecedor() {
           <Text style={styles.label}>Tipo de Contacto</Text>
           <View style={styles.typeRow}>
             <Pressable
-              style={[styles.typeChip, type === 'cliente' && styles.typeChipActiveCliente]}
-              onPress={() => setType('cliente')}
+              style={[
+                styles.typeChip,
+                type === "cliente" && styles.typeChipActiveCliente,
+              ]}
+              onPress={() => setType("cliente")}
             >
               <User
                 size={18}
-                color={type === 'cliente' ? theme.colors.onPrimary : theme.colors.onSurfaceVariant}
+                color={
+                  type === "cliente"
+                    ? theme.colors.onPrimary
+                    : theme.colors.onSurfaceVariant
+                }
               />
-              <Text style={[styles.typeChipText, type === 'cliente' && styles.typeChipTextActive]}>
+              <Text
+                style={[
+                  styles.typeChipText,
+                  type === "cliente" && styles.typeChipTextActive,
+                ]}
+              >
                 Cliente
               </Text>
             </Pressable>
 
             <Pressable
-              style={[styles.typeChip, type === 'fornecedor' && styles.typeChipActiveFornecedor]}
-              onPress={() => setType('fornecedor')}
+              style={[
+                styles.typeChip,
+                type === "fornecedor" && styles.typeChipActiveFornecedor,
+              ]}
+              onPress={() => setType("fornecedor")}
             >
               <Truck
                 size={18}
-                color={type === 'fornecedor' ? theme.colors.onPrimary : theme.colors.onSurfaceVariant}
+                color={
+                  type === "fornecedor"
+                    ? theme.colors.onPrimary
+                    : theme.colors.onSurfaceVariant
+                }
               />
-              <Text style={[styles.typeChipText, type === 'fornecedor' && styles.typeChipTextActive]}>
+              <Text
+                style={[
+                  styles.typeChipText,
+                  type === "fornecedor" && styles.typeChipTextActive,
+                ]}
+              >
                 Fornecedor
               </Text>
             </Pressable>
@@ -121,12 +146,14 @@ export default function NovoClienteFornecedor() {
 
           {/* 3. Input de Nome (Sem Números ou Símbolos) */}
           <View style={styles.inputGroup}>
-            <Text style={styles.label}>Nome Completo <Text style={styles.required}>*</Text></Text>
+            <Text style={styles.label}>
+              Nome Completo <Text style={styles.required}>*</Text>
+            </Text>
             <View style={styles.inputWrapper}>
               <TextInput
                 style={styles.input}
                 placeholder="Ex: João Manuel"
-                placeholderTextColor={theme.colors.outline}
+                placeholderTextColor={theme.colors.placeholder}
                 value={name}
                 onChangeText={handleNameChange}
                 autoFocus
@@ -137,7 +164,9 @@ export default function NovoClienteFornecedor() {
           {/* 4. Input de Telefone */}
           <View style={styles.inputGroup}>
             <Text style={styles.label}>Telefone (opcional)</Text>
-            <View style={[styles.inputWrapper, phoneError && styles.inputError]}>
+            <View
+              style={[styles.inputWrapper, phoneError && styles.inputError]}
+            >
               <Phone
                 size={18}
                 color={phoneError ? theme.colors.error : theme.colors.outline}
@@ -146,7 +175,7 @@ export default function NovoClienteFornecedor() {
               <TextInput
                 style={[styles.input, styles.inputWithIcon]}
                 placeholder="9XX XXX XXX"
-                placeholderTextColor={theme.colors.outline}
+                placeholderTextColor={theme.colors.placeholder}
                 keyboardType="phone-pad"
                 value={phone}
                 onChangeText={handlePhoneChange}
@@ -154,27 +183,29 @@ export default function NovoClienteFornecedor() {
               />
             </View>
             {phoneError && (
-              <Text style={styles.errorText}>Número deve ter 9 dígitos e começar com 9</Text>
+              <Text style={styles.errorText}>
+                Número deve ter 9 dígitos e começar com 9
+              </Text>
             )}
           </View>
         </ScrollView>
 
         {/* 5. Botão de Guardar Fixo */}
-        <View
-          style={[
-            styles.footer,
-            { paddingBottom: Math.max(insets.bottom, theme.spacing.stackMd) },
-          ]}
-        >
+        <View style={[styles.footer]}>
           <Pressable
-            style={[styles.saveBtn, (!canSave || saving) && styles.saveBtnDisabled]}
+            style={[
+              styles.saveBtn,
+              (!canSave || saving) && styles.saveBtnDisabled,
+            ]}
             onPress={handleSave}
             disabled={!canSave || saving}
           >
             <Text style={styles.saveBtnText}>
-              {saving ? 'A guardar...' : 'Guardar Contacto'}
+              {saving ? "A guardar..." : "Guardar Contacto"}
             </Text>
-            {canSave && !saving && <Check size={20} color={theme.colors.onPrimary} />}
+            {canSave && !saving && (
+              <Check size={20} color={theme.colors.onPrimary} />
+            )}
           </Pressable>
         </View>
       </KeyboardAvoidingView>
@@ -188,9 +219,9 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.background,
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     paddingHorizontal: theme.spacing.marginMobile,
     paddingBottom: theme.spacing.stackMd,
     borderBottomWidth: 1,
@@ -201,8 +232,8 @@ const styles = StyleSheet.create({
     height: 40,
     borderRadius: theme.rounded.full,
     backgroundColor: theme.colors.surfaceContainerLow,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
   },
   headerTitle: {
     ...theme.typography.headlineMd,
@@ -221,7 +252,7 @@ const styles = StyleSheet.create({
     color: theme.colors.error,
   },
   typeRow: {
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: theme.spacing.stackSm,
     marginBottom: theme.spacing.stackLg,
   },
@@ -230,9 +261,9 @@ const styles = StyleSheet.create({
     height: 48,
     borderRadius: theme.rounded.full,
     backgroundColor: theme.colors.surfaceContainerLow,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
     gap: 8,
     borderWidth: 1,
     borderColor: theme.colors.outlineVariant,
@@ -257,8 +288,8 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.stackLg,
   },
   inputWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: theme.colors.surfaceContainer,
     borderRadius: theme.rounded.default,
     borderWidth: 1,
@@ -278,13 +309,13 @@ const styles = StyleSheet.create({
     paddingLeft: theme.spacing.stackSm,
   },
   footer: {
-    position: 'absolute',
+    position: "absolute",
     bottom: 0,
     left: 0,
     right: 0,
     backgroundColor: theme.colors.surfaceContainerLowest,
     paddingHorizontal: theme.spacing.marginMobile,
-    paddingTop: theme.spacing.stackMd,
+    paddingVertical: theme.spacing.stackMd,
     borderTopWidth: 1,
     borderTopColor: theme.colors.outlineVariant,
   },
@@ -292,9 +323,9 @@ const styles = StyleSheet.create({
     height: 56,
     backgroundColor: theme.colors.primary,
     borderRadius: theme.rounded.full,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
     gap: theme.spacing.stackSm,
   },
   saveBtnDisabled: {

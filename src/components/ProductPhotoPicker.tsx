@@ -1,7 +1,8 @@
 import * as ImagePicker from 'expo-image-picker';
 import { Camera, Image as ImageIcon, Package } from 'lucide-react-native';
 import { useState } from 'react';
-import { ActionSheetIOS, Image, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActionSheetIOS, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { CenteredModal } from './CenteredModal';
 import theme from '../constants/theme';
 import { pickFromGallery, saveToAppStorage } from '../services/photo.service';
 import { markTrustedSystemTransition } from '../services/security.service';
@@ -65,23 +66,19 @@ async function handleTakePhoto() {
         </View>
       </Pressable>
 
-      <Modal visible={showOptions} transparent animationType="slide" onRequestClose={() => setShowOptions(false)}>
-        <Pressable style={styles.overlay} onPress={() => setShowOptions(false)}>
-          <Pressable style={styles.sheet} onPress={() => { }}>
-            <Pressable style={styles.option} onPress={handleTakePhoto}>
-              <Camera color={theme.colors.onSurface} size={20} />
-              <Text style={styles.optionText}>Tirar foto</Text>
-            </Pressable>
-            <Pressable style={styles.option} onPress={handlePickGallery}>
-              <ImageIcon color={theme.colors.onSurface} size={20} />
-              <Text style={styles.optionText}>Escolher da galeria</Text>
-            </Pressable>
-            <Pressable style={styles.cancelOption} onPress={() => setShowOptions(false)}>
-              <Text style={styles.cancelText}>Cancelar</Text>
-            </Pressable>
-          </Pressable>
+      <CenteredModal visible={showOptions} onClose={() => setShowOptions(false)}>
+        <Pressable style={styles.option} onPress={handleTakePhoto}>
+          <Camera color={theme.colors.onSurface} size={20} />
+          <Text style={styles.optionText}>Tirar foto</Text>
         </Pressable>
-      </Modal>
+        <Pressable style={styles.option} onPress={handlePickGallery}>
+          <ImageIcon color={theme.colors.onSurface} size={20} />
+          <Text style={styles.optionText}>Escolher da galeria</Text>
+        </Pressable>
+        <Pressable style={styles.cancelOption} onPress={() => setShowOptions(false)}>
+          <Text style={styles.cancelText}>Cancelar</Text>
+        </Pressable>
+      </CenteredModal>
     </View>
   );
 }
@@ -107,8 +104,6 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: theme.colors.background,
   },
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end', paddingBottom: theme.spacing.touchTargetMin },
-  sheet: { backgroundColor: theme.colors.surfaceContainerLowest, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20 },
   option: { flexDirection: 'row', gap: 12, alignItems: 'center', paddingVertical: 14 },
   optionText: { color: theme.colors.onSurface, fontSize: 15 },
   cancelOption: { paddingVertical: 14, alignItems: 'center', marginTop: 8 },

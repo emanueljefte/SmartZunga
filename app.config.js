@@ -4,12 +4,18 @@ module.exports = {
   expo: {
     name: "SmartZunga",
     slug: "SmartZunga",
-    version: "1.0.0",
+    version: "1.1.0",
     orientation: "portrait",
     icon: "./assets/images/icon.png",
     scheme: "smartzunga",
     userInterfaceStyle: "automatic",
-    newArchEnabled: true, // Podes reativar a Nova Arquitetura com segurança se quiseres!
+    newArchEnabled: true,
+    updates: {
+      url: 'https://u.expo.dev/144ca037-0c82-4904-b053-6b2dd9c7e3f2',
+    },
+    runtimeVersion: {
+      policy: 'appVersion',
+    },
     ios: {
       supportsTablet: true,
       bundleIdentifier: "com.emanuel-jebs.SmartZunga",
@@ -26,7 +32,8 @@ module.exports = {
       },
       predictiveBackGestureEnabled: false,
       permissions: [
-        "RECORD_AUDIO"
+        "RECORD_AUDIO",
+        "POST_NOTIFICATIONS"
       ],
       package: "com.emanuel_jebs.SmartZunga"
     },
@@ -65,6 +72,10 @@ module.exports = {
         }
       ],
       "expo-speech-recognition", 
+      [
+        "expo-notifications",
+        { "color": "#6750A4", "defaultChannel": "default" }
+      ],
       "expo-sqlite",
       "expo-secure-store",
       "expo-sharing",

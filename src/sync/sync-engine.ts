@@ -1,11 +1,14 @@
-import { db } from '@/src/db/client';
-import { syncQueue } from '@/src/db/schema';
+import { db, sqlite } from '@/src/db/client';
+import * as schema from '@/src/db/schema';
+import { productCategories, syncQueue } from '@/src/db/schema';
 import { markSynced } from '@/src/services/auth.service';
 import { supabase } from '@/src/services/supabase.client';
 import NetInfo from '@react-native-community/netinfo';
-import { asc, eq, inArray } from 'drizzle-orm';
+import { asc, eq, getTableColumns, getTableName, inArray, type Table } from 'drizzle-orm';
+import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 
 const TABLE_MAP: Record<string, string> = {
+  product_categories: 'product_categories',
   products: 'products',
   customers: 'customers',
   invoices: 'invoices',
@@ -16,6 +19,11 @@ const TABLE_MAP: Record<string, string> = {
   settings: 'settings',
   debt_payments: 'debt_payments',
   product_suppliers: 'product_suppliers',
+  product_ingredients: 'product_ingredients',
+  product_addons: 'product_addons',
+  customer_credits: 'customer_credits',
+  production_batches: 'production_batches',
+  batch_ingredients: 'batch_ingredients',
   kixikila_groups: 'kixikila_groups',
   kixikila_members: 'kixikila_members',
   kixikila_rounds: 'kixikila_rounds',
@@ -29,17 +37,44 @@ const COLUMN_MAP: Record<string, Record<string, string>> = {
     costPrice: 'cost_price',
     photoUri: 'photo_uri',
     categoryId: 'category_id',
+    kind: 'kind',
+    trackStock: 'track_stock',
+    groupName: 'group_name',
+    derivedFromId: 'derived_from_id',
+    yieldRatio: 'yield_ratio',
+    purchaseLabel: 'purchase_label',
+    howMade: 'how_made',
+    purchaseFactor: 'purchase_factor',
     createdAt: 'created_at',
     updatedAt: 'updated_at',
     deletedAt: 'deleted_at',
     syncedAt: 'synced_at',
   },
+  product_ingredients: {
+    productId: 'product_id',
+    ingredientId: 'ingredient_id',
+    quantityPerUnit: 'quantity_per_unit',
+    createdAt: 'created_at',
+  },
+  product_addons: {
+    productId: 'product_id',
+    addonId: 'addon_id',
+    createdAt: 'created_at',
+  },
+  customer_credits: {
+    customerId: 'customer_id',
+    invoiceId: 'invoice_id',
+    createdAt: 'created_at',
+    syncedAt: 'synced_at',
+  },
   stock_movements: {
+    extraCost: 'extra_cost',
     productId: 'product_id',
     relatedInvoiceId: 'related_invoice_id',
     unitCost: 'unit_cost',
     reasonCategory: 'reason_category',
     relatedExpenseId: 'related_expense_id',
+    supplierId: 'supplier_id',
     createdAt: 'created_at',
     syncedAt: 'synced_at',
   },
@@ -48,8 +83,26 @@ const COLUMN_MAP: Record<string, Record<string, string>> = {
     paymentStatus: 'payment_status',
     paidAmount: 'paid_amount',
     totalCost: 'total_cost',
+    creditUsed: 'credit_used',
+    cashGiven: 'cash_given',
+    changeReturned: 'change_returned',
+    changeKept: 'change_kept',
     createdAt: 'created_at',
     syncedAt: 'synced_at',
+  },
+  production_batches: {
+    productId: 'product_id',
+    suppliesCost: 'supplies_cost',
+    extraCost: 'extra_cost',
+    salesTotal: 'sales_total',
+    startedAt: 'started_at',
+    closedAt: 'closed_at',
+    syncedAt: 'synced_at',
+  },
+  batch_ingredients: {
+    batchId: 'batch_id',
+    ingredientId: 'ingredient_id',
+    unitCost: 'unit_cost',
   },
   invoice_items: {
     invoiceId: 'invoice_id',
@@ -182,41 +235,150 @@ export async function pushPendingChanges(): Promise<SyncResult> {
     }
   }
 
-  if (pushed > 0) await markSynced();
+  if (pushed > 0) {
+    await markSynced();
+    // Fila só com pendentes: apagar o que já foi sincronizado evita que a
+    // tabela cresça sem limite (e abrande o arranque e o sync).
+    await db.delete(syncQueue).where(eq(syncQueue.status, 'synced'));
+  }
   return { success: failed === 0, pushed, failed };
 }
 
-// PULL: Converte de snake_case (nuvem) para camelCase (local) antes de inserir
-export async function pullAllData(): Promise<{ success: boolean; error?: string }> {
+// ---------- RESTAURAR (nuvem -> telemóvel) ----------
+
+// Pais antes dos filhos (faturas antes dos itens, despesas antes dos movimentos de stock...).
+const RESTORE_ORDER = [
+  'product_categories', 'customers', 'products', 'product_suppliers', 'invoices', 'invoice_items', 'expenses',
+  'stock_movements', 'savings_transactions', 'settings', 'debt_payments',
+  'product_ingredients', 'product_addons', 'customer_credits',
+  'production_batches', 'batch_ingredients',
+  'kixikila_groups', 'kixikila_members', 'kixikila_rounds', 'kixikila_contributions',
+];
+
+const LOCAL_TABLES = new Map<string, SQLiteTable>();
+for (const value of Object.values(schema)) {
+  const name = value && typeof value === 'object' ? getTableName(value as Table) : undefined;
+  if (name) LOCAL_TABLES.set(name, value as SQLiteTable);
+}
+
+async function fetchAllRemote(remoteTable: string, userId: string): Promise<Record<string, unknown>[]> {
+  const orderCol = remoteTable === 'settings' ? 'key' : 'id';
+  const rows: Record<string, unknown>[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase
+      .from(remoteTable)
+      .select('*')
+      .eq('user_id', userId)
+      .order(orderCol)
+      .range(from, from + 999);
+    if (error) throw error;
+    rows.push(...((data ?? []) as Record<string, unknown>[]));
+    if (!data || data.length < 1000) break;
+  }
+  return rows;
+}
+
+// Converte uma linha da nuvem (snake_case, datas em texto) para o formato local.
+function toLocalRow(table: SQLiteTable, remote: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, col] of Object.entries(getTableColumns(table))) {
+    let v = remote[col.name];
+    if (v === undefined) continue; // coluna que não existe na nuvem: vale o valor por defeito
+    if (v !== null && (col.dataType === 'date' || col.columnType === 'SQLiteTimestamp')) {
+      v = new Date(v as string);
+    }
+    out[key] = v;
+  }
+  return out;
+}
+
+export type RestoreResult = {
+  success: boolean;
+  /** Registos novos trazidos para este telemóvel. */
+  restored: number;
+  /** Registos que não foi possível gravar. */
+  failed: number;
+  error?: string;
+};
+
+/**
+ * Traz da nuvem os dados que ainda não existem neste telemóvel.
+ * Só acrescenta: nunca apaga nem substitui o que já está aqui.
+ */
+export async function pullAllData(): Promise<RestoreResult> {
   const { data: { session } } = await supabase.auth.getSession();
-  if (!session) return { success: false, error: 'Sem sessão ativa.' };
+  if (!session) return { success: false, restored: 0, failed: 0, error: 'Sem sessão ativa.' };
+
+  const net = await NetInfo.fetch();
+  if (!net.isConnected) return { success: false, restored: 0, failed: 0, error: 'Sem ligação à internet.' };
+
+  const userId = session.user.id;
+  const fkBefore = sqlite.getFirstSync<{ foreign_keys: number }>('PRAGMA foreign_keys')?.foreign_keys ?? 0;
+  let restored = 0;
+  let failed = 0;
 
   try {
-    for (const [localTable, remoteTable] of Object.entries(TABLE_MAP)) {
-      const { data, error } = await supabase.from(remoteTable).select('*');
-      if (error) throw error;
-      if (!data || data.length === 0) continue;
+    // Remoto primeiro: se a net falhar a meio, não mexemos em nada local.
+    const downloaded: [string, Record<string, unknown>[]][] = [];
+    for (const localTable of RESTORE_ORDER) {
+      const remoteTable = TABLE_MAP[localTable];
+      if (!remoteTable || !LOCAL_TABLES.has(localTable)) continue;
+      downloaded.push([localTable, await fetchAllRemote(remoteTable, userId)]);
+    }
 
-      const map = COLUMN_MAP[localTable] || {};
-      // Inverte o mapa para converter snake_case -> camelCase
-      const reverseMap = Object.fromEntries(Object.entries(map).map(([k, v]) => [v, k]));
-
-      const formattedData = data.map((row) => {
-        const newRow: Record<string, unknown> = {};
-        for (const [key, value] of Object.entries(row)) {
-          const localKey = reverseMap[key] || key;
-          newRow[localKey] = value;
+    // Categorias: as que já existem aqui (mesmo nome) não se duplicam;
+    // os produtos restaurados passam a apontar para a categoria local.
+    const localCats = await db.select().from(productCategories);
+    const byName = new Map(localCats.map((c) => [c.name.trim().toLowerCase(), c.id]));
+    const categoryIds = new Set(localCats.map((c) => c.id));
+    const catRemap = new Map<string, string>();
+    for (const entry of downloaded) {
+      if (entry[0] !== 'product_categories') continue;
+      entry[1] = entry[1].filter((r) => {
+        const localId = byName.get(String(r.name ?? '').trim().toLowerCase());
+        if (localId) {
+          catRemap.set(r.id as string, localId);
+          return false;
         }
-        return newRow;
+        categoryIds.add(r.id as string);
+        return true;
+      });
+    }
+
+    sqlite.execSync('PRAGMA foreign_keys = OFF');
+    for (const [localTable, rows] of downloaded) {
+      if (rows.length === 0) continue;
+      const table = LOCAL_TABLES.get(localTable)!;
+      const before = await db.$count(table);
+
+      await db.transaction(async (tx) => {
+        for (const remote of rows) {
+          try {
+            const row = toLocalRow(table, remote);
+            // Categoria que não existe aqui: o produto fica sem categoria.
+            if (localTable === 'products' && row.categoryId) {
+              const mapped = catRemap.get(row.categoryId as string) ?? (row.categoryId as string);
+              row.categoryId = categoryIds.has(mapped) ? mapped : null;
+            }
+            await tx.insert(table).values(row as never).onConflictDoNothing();
+          } catch (err) {
+            failed++;
+            console.log(`Restaurar ${localTable}: registo ignorado`, err);
+          }
+        }
       });
 
-      console.log(`Restaurados ${formattedData.length} registos de ${localTable}`);
-      // Aqui podes aplicar a inserção local em lote se necessário com formattedData
+      const added = (await db.$count(table)) - before;
+      restored += added;
+      console.log(`Restaurados ${added} de ${rows.length} registos de ${localTable}`);
     }
+
     await markSynced();
-    return { success: true };
+    return { success: failed === 0, restored, failed };
   } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : 'Erro desconhecido' };
+    return { success: false, restored, failed, error: err instanceof Error ? err.message : 'Erro desconhecido' };
+  } finally {
+    sqlite.execSync(`PRAGMA foreign_keys = ${fkBefore ? 'ON' : 'OFF'}`);
   }
 }
 

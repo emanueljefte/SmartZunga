@@ -1,6 +1,12 @@
 import theme from '@/src/constants/theme';
 import { waitForDatabase } from '@/src/db/client';
-import { checkAndNotifyStaleDebts } from '@/src/repositories/notifications.repository';
+import {
+  isAppReady,
+  refreshScheduledNotifications,
+  routeForNotificationData,
+  setPendingRoute,
+  setupNotificationChannel,
+} from '@/src/repositories/notifications.repository';
 import {
   consumeTrustedSystemTransition,
   isLockEnabled,
@@ -39,6 +45,7 @@ export default function RootLayout() {
       if (appState.current.match(/background|inactive/) && nextState === 'active') {
         // Trata o Auto-Backup em foreground
         waitForDatabase().then(tryAutoBackup);
+        waitForDatabase().then(refreshScheduledNotifications);
 
         // Trata a verificação de PIN/Lockscreen
         if (consumeTrustedSystemTransition()) {
@@ -61,16 +68,23 @@ export default function RootLayout() {
     return () => subscription.remove();
   }, []);
 
-  // Listener de Notificações
+  // Notificações: canal Android criado logo no arranque; o toque leva à tela certa.
   useEffect(() => {
-    const subscription = Notifications.addNotificationReceivedListener(async (notification) => {
-      if (notification.request.content.data?.type === 'debt_check_trigger') {
-        await checkAndNotifyStaleDebts();
-      }
-    });
-
-    return () => subscription.remove();
+    setupNotificationChannel().catch(() => {});
   }, []);
+
+  const lastResponse = Notifications.useLastNotificationResponse();
+  useEffect(() => {
+    if (!lastResponse) return;
+    const route = routeForNotificationData(lastResponse.notification.request.content.data);
+    if (!route) return;
+    (async () => {
+      // Com a app bloqueada (PIN) ou ainda a abrir, guarda o destino para depois.
+      const locked = (await isLockEnabled()) && shouldRequireLockAfterForeground();
+      if (isAppReady() && !locked) router.push(route as any);
+      else setPendingRoute(route);
+    })();
+  }, [lastResponse]);
 
   return (
     <SafeAreaProvider>
@@ -83,6 +97,7 @@ export default function RootLayout() {
           }}
         >
           <Stack.Screen name="index" />
+          <Stack.Screen name="boas-vindas" />
           <Stack.Screen name="onboarding" />
           <Stack.Screen name="lock" />
           <Stack.Screen name="(tabs)" />

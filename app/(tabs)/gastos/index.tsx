@@ -1,5 +1,6 @@
 import { AlertConfig, AppAlertModal } from '@/src/components/AppAlertModal';
 import { AvatarInitials } from '@/src/components/AvatarInitials';
+import { UndoToast } from '@/src/components/UndoToast';
 import {
   getCategoryIcon,
   getCategoryLabel,
@@ -9,12 +10,18 @@ import {
 import { theme } from '@/src/constants/theme';
 import { db } from '@/src/db/client';
 import { ExpenseRepository } from '@/src/repositories/expense.repository';
-import { getWorkingCapital } from '@/src/repositories/reports.repository';
+import { getPeriodRange, getSalesReceivedByDay, getWorkingCapital, type PeriodType } from '@/src/repositories/reports.repository';
 import { getSettingValue } from '@/src/repositories/settings.repository';
+import { openWhatsApp } from '@/src/utils/whatsapp';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect } from 'expo-router';
+import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import {
   ArrowDownCircle,
   ArrowUpCircle,
+  Eye,
+  EyeOff,
+  MessageCircle,
   Pencil,
   Plus,
   Receipt,
@@ -23,10 +30,11 @@ import {
   TrendingDown,
   Wallet,
 } from 'lucide-react-native';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -35,6 +43,13 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const expenseRepo = new ExpenseRepository(db);
+
+const FILTERS: { value: PeriodType; label: string }[] = [
+  { value: 'hoje', label: 'Hoje' },
+  { value: 'semana', label: 'Semana' },
+  { value: 'mes', label: 'Mês' },
+  { value: 'tudo', label: 'Tudo' },
+];
 
 type RecentExpense = {
   id: string;
@@ -50,10 +65,58 @@ export default function Gastos() {
 
   const [businessName, setBusinessName] = useState('SmartZunga');
   const [capital, setCapital] = useState({ netProfit: 0, totalRetiradas: 0, workingCapital: 0 });
+  const [totalCash, setTotalCash] = useState(0);
   const [recent, setRecent] = useState<RecentExpense[]>([]);
+  const [filter, setFilter] = useState<PeriodType>('hoje');
+  const [salesByDay, setSalesByDay] = useState<{ day: string; sales: number; debts: number }[]>([]);
   const [todayOutflow, setTodayOutflow] = useState({ negocio: 0, casa: 0 });
   const [todayExtra, setTodayExtra] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [hideBalance, setHideBalance] = useState(false);
+  // Apagar com "Desfazer": o movimento sai da lista já, mas só é apagado quando o aviso expira.
+  const pendingDel = useRef<RecentExpense | null>(null);
+  const swipeRefs = useRef<Record<string, { close: () => void } | null>>({});
+  const [undoItem, setUndoItem] = useState<RecentExpense | null>(null);
+
+  useEffect(() => {
+    AsyncStorage.getItem('caixa_hide_balance')
+      .then((v) => setHideBalance(v === '1'))
+      .catch(() => {});
+  }, []);
+
+  const toggleHide = () => {
+    setHideBalance((h) => {
+      AsyncStorage.setItem('caixa_hide_balance', h ? '0' : '1').catch(() => {});
+      return !h;
+    });
+  };
+
+  const commitDelete = useCallback(async () => {
+    const it = pendingDel.current;
+    pendingDel.current = null;
+    setUndoItem(null);
+    if (it) {
+      try {
+        await expenseRepo.delete(it.id);
+      } catch {
+        // volta a aparecer no próximo carregamento
+      }
+    }
+  }, []);
+
+  const deleteWithUndo = async (item: RecentExpense) => {
+    await commitDelete(); // se havia outro pendente, apaga-o já
+    pendingDel.current = item;
+    setRecent((l) => l.filter((x) => x.id !== item.id));
+    setUndoItem(item);
+  };
+
+  const undoDeletion = () => {
+    const it = pendingDel.current;
+    pendingDel.current = null;
+    setUndoItem(null);
+    if (it) setRecent((l) => [...l, it].sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt)));
+  };
 
   // Estado para controlar o modal de alerta customizado (ex: confirmação de exclusão)
   const [alertConfig, setAlertConfig] = useState<AlertConfig>({
@@ -125,33 +188,156 @@ export default function Gastos() {
   const load = useCallback(async () => {
     setRefreshing(true);
     try {
-      const [biz, cap, recentList, outflow, extraTotal] = await Promise.all([
+      if (pendingDel.current) await commitDelete();
+      const { startDate, endDate } = getPeriodRange(filter);
+      const [biz, cap, capAll, list, sales] = await Promise.all([
         getSettingValue('business_name'),
         getWorkingCapital('hoje'),
-        expenseRepo.getTodayRecent(),
-        expenseRepo.getTodayTotalsByAllOutflowTypes(),
-        expenseRepo.getTodayTotalByType('extra'),
+        getWorkingCapital('tudo'),
+        expenseRepo.getByRange(startDate, endDate),
+        getSalesReceivedByDay(startDate, endDate),
       ]);
 
       if (biz) setBusinessName(biz);
       setCapital(cap);
-      setRecent(recentList);
-      setTodayOutflow(outflow);
-      setTodayExtra(extraTotal);
+      setTotalCash(capAll.workingCapital);
+      setRecent(list);
+      setSalesByDay(sales);
+      setTodayOutflow({
+        negocio: list.filter((e) => e.type === 'gasto').reduce((t, e) => t + e.amount, 0),
+        casa: list.filter((e) => e.type === 'retirada_pessoal').reduce((t, e) => t + e.amount, 0),
+      });
+      setTodayExtra(list.filter((e) => e.type === 'extra').reduce((t, e) => t + e.amount, 0));
     } catch (e) {
       console.error(e);
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [filter, commitDelete]);
 
   useFocusEffect(
     useCallback(() => {
       load();
-    }, [load])
+      return () => {
+        commitDelete();
+      };
+    }, [load, commitDelete])
   );
 
+  const renderInflow = (key: string, label: string, amount: number, border: boolean) => (
+    <View key={key} style={[styles.recentRow, border && styles.recentRowBorder]}>
+      <View style={[styles.recentIconWrap, styles.recentIconInflow]}>
+        <ArrowUpCircle size={18} color="#2e7d32" />
+      </View>
+      <View style={styles.recentInfo}>
+        <Text style={styles.recentLabel}>{label}</Text>
+      </View>
+      <Text style={[styles.rowAmount, styles.recentAmountPositive]}>+{amount.toLocaleString('pt-AO')} Kz</Text>
+    </View>
+  );
+
+  const renderExpenseRow = (item: RecentExpense, isLast: boolean) => {
+    const Icon = getCategoryIcon(item.type, item.category);
+    const isOutflow = item.type !== 'extra';
+    return (
+      <ReanimatedSwipeable
+        key={item.id}
+        overshootRight={false}
+        rightThreshold={60}
+        renderRightActions={() => (
+          <View style={styles.swipeDel}>
+            <Trash2 size={20} color="#fff" />
+            <Text style={styles.swipeDelText}>Apagar</Text>
+          </View>
+        )}
+        ref={(r) => {
+          swipeRefs.current[item.id] = r;
+        }}
+        onSwipeableOpen={() => {
+          swipeRefs.current[item.id]?.close();
+          deleteWithUndo(item);
+        }}
+      >
+        <Pressable
+          onPress={() => handleEditExpense(item)}
+          style={({ pressed }) => [
+            styles.recentRow,
+            !isLast && styles.recentRowBorder,
+            { backgroundColor: theme.colors.surfaceContainerLowest },
+            pressed && { opacity: 0.85 },
+          ]}
+        >
+          <View style={[styles.recentIconWrap, isOutflow ? styles.recentIconOutflow : styles.recentIconInflow]}>
+            <Icon size={18} color={isOutflow ? theme.colors.error : '#2e7d32'} />
+          </View>
+          <View style={styles.recentInfo}>
+            <Text style={styles.recentLabel}>{getCategoryLabel(item.type, item.category)}</Text>
+            <Text style={styles.recentMeta} numberOfLines={1}>
+              {TYPE_LABELS[item.type]}
+              {item.description ? ` • ${item.description}` : ''}
+            </Text>
+          </View>
+          <Text style={[styles.rowAmount, !isOutflow && styles.recentAmountPositive]}>
+            {isOutflow ? '-' : '+'}{item.amount.toLocaleString('pt-AO')} Kz
+          </Text>
+        </Pressable>
+      </ReanimatedSwipeable>
+    );
+  };
+
+  // Agrupa por dia: vendas recebidas + movimentos, do mais recente para o mais antigo.
+  const groups = (() => {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const map = new Map<string, { day: string; sales: number; debts: number; items: RecentExpense[] }>();
+    const get = (day: string) => {
+      if (!map.has(day)) map.set(day, { day, sales: 0, debts: 0, items: [] });
+      return map.get(day)!;
+    };
+    for (const e of recent) get(dayKey(new Date(e.createdAt))).items.push(e);
+    for (const r of salesByDay) {
+      if (r.sales <= 0 && r.debts <= 0) continue;
+      const g = get(r.day);
+      g.sales = r.sales;
+      g.debts = r.debts;
+    }
+
+    const today = new Date();
+    const yesterday = new Date();
+    yesterday.setDate(today.getDate() - 1);
+    const months = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+    const labelOf = (day: string) => {
+      if (day === dayKey(today)) return 'Hoje';
+      if (day === dayKey(yesterday)) return 'Ontem';
+      const [y, m, d] = day.split('-').map(Number);
+      return `${d} ${months[m - 1]}${y !== today.getFullYear() ? ` ${y}` : ''}`;
+    };
+    return [...map.values()]
+      .sort((a, b) => (a.day < b.day ? 1 : -1))
+      .map((g) => ({ ...g, label: labelOf(g.day) }));
+  })();
+
   const grandTotal = todayOutflow.negocio + todayOutflow.casa;
+
+  const sendStatement = () => {
+    const n = (v: number) => `${v.toLocaleString('pt-AO')} Kz`;
+    const lines: string[] = [`*Extrato · ${businessName}*`, `Período: ${FILTERS.find((f) => f.value === filter)?.label ?? ''}`, ''];
+    for (const g of groups) {
+      lines.push(`*${g.label}*`);
+      if (g.sales > 0) lines.push(`+ Vendas recebidas: ${n(g.sales)}`);
+      if (g.debts > 0) lines.push(`+ Pagamentos de caderneta: ${n(g.debts)}`);
+      for (const e of g.items) {
+        lines.push(`${e.type === 'extra' ? '+' : '-'} ${getCategoryLabel(e.type, e.category)}: ${n(e.amount)}`);
+      }
+      lines.push('');
+      if (lines.length > 70) {
+        lines.push('…');
+        break;
+      }
+    }
+    lines.push(`Saídas: ${n(grandTotal)}`, `Entradas extra: ${n(todayExtra)}`);
+    openWhatsApp(null, lines.join('\n'));
+  };
 
   return (
     <View style={styles.container}>
@@ -180,6 +366,7 @@ export default function Gastos() {
       </View>
 
       <ScrollView
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} colors={[theme.colors.primary]} />}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.content,
@@ -194,24 +381,46 @@ export default function Gastos() {
               <Wallet size={20} color={theme.colors.primary} />
             </View>
             <Text style={styles.capitalLabel}>Dinheiro do Negócio</Text>
+            <Pressable onPress={toggleHide} hitSlop={12} style={{ marginLeft: 'auto' }} accessibilityLabel={hideBalance ? 'Mostrar saldo' : 'Esconder saldo'}>
+              {hideBalance ? (
+                <EyeOff size={20} color={theme.colors.onSurfaceVariant} />
+              ) : (
+                <Eye size={20} color={theme.colors.onSurfaceVariant} />
+              )}
+            </Pressable>
           </View>
 
           <Text style={styles.capitalValue}>
-            {capital.workingCapital.toLocaleString('pt-AO')} Kz
+            {hideBalance ? '••••••' : `${totalCash.toLocaleString('pt-AO')} Kz`}
           </Text>
 
-          {capital.totalRetiradas > 0 && (
+          {!hideBalance && capital.totalRetiradas > 0 && (
             <View style={styles.capitalHintBadge}>
               <Text style={styles.capitalHintText}>
-                Lucro: <Text style={styles.boldText}>{capital.netProfit.toLocaleString('pt-AO')} Kz</Text> • Retiradas: <Text style={styles.boldText}>{capital.totalRetiradas.toLocaleString('pt-AO')} Kz</Text>
+                Hoje · Lucro: <Text style={styles.boldText}>{capital.netProfit.toLocaleString('pt-AO')} Kz</Text> • Retiradas: <Text style={styles.boldText}>{capital.totalRetiradas.toLocaleString('pt-AO')} Kz</Text>
               </Text>
             </View>
           )}
         </View>
 
+        {/* Filtro de período: Resumo e Movimentos seguem a escolha */}
+        <View style={styles.filterRow}>
+          {FILTERS.map((f) => (
+            <Pressable
+              key={f.value}
+              style={[styles.filterChip, filter === f.value && styles.filterChipActive]}
+              onPress={() => setFilter(f.value)}
+            >
+              <Text style={[styles.filterChipText, filter === f.value && styles.filterChipTextActive]}>
+                {f.label}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+
         {/* Secção: Gastos de Hoje */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Resumo de Hoje</Text>
+          <Text style={styles.sectionTitle}>Resumo</Text>
 
           {/* Card Total Gasto */}
           <View style={styles.totalCard}>
@@ -219,7 +428,7 @@ export default function Gastos() {
               <View style={styles.totalIconWrap}>
                 <TrendingDown size={20} color={theme.colors.error} />
               </View>
-              <Text style={styles.totalLabel}>Total Gasto Hoje</Text>
+              <Text style={styles.totalLabel}>Total Gasto</Text>
             </View>
             <Text style={styles.totalValue}>{grandTotal.toLocaleString('pt-AO')} Kz</Text>
 
@@ -270,94 +479,34 @@ export default function Gastos() {
         {/* Secção: Movimentos Recentes com Botões de Ação na Linha */}
         <View style={styles.section}>
           <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionTitle}>Movimentos de Hoje</Text>
-            {recent.length > 0 && (
-              <Text style={styles.badgeCount}>{recent.length} registo(s)</Text>
+            <Text style={styles.sectionTitle}>Movimentos</Text>
+            {groups.length > 0 && (
+              <Pressable style={styles.sendBtn} onPress={sendStatement} hitSlop={8}>
+                <MessageCircle size={14} color="#fff" />
+                <Text style={styles.sendBtnText}>Enviar</Text>
+              </Pressable>
             )}
           </View>
 
-          {recent.length === 0 ? (
+          {groups.length === 0 ? (
             <View style={styles.emptyCard}>
               <Receipt size={32} color={theme.colors.outline} />
-              <Text style={styles.emptyTitle}>Sem registos hoje</Text>
+              <Text style={styles.emptyTitle}>Sem registos neste período</Text>
               <Text style={styles.emptySubtext}>
                 Toca no botão abaixo para adicionar saídas do caixa ou entradas extras.
               </Text>
             </View>
           ) : (
-            <View style={styles.recentListCard}>
-              {recent.map((item, index) => {
-                const Icon = getCategoryIcon(item.type, item.category);
-                const isOutflow = item.type !== 'extra';
-                const isLast = index === recent.length - 1;
-
-                return (
-                  <View
-                    key={item.id}
-                    style={[
-                      styles.recentRow,
-                      !isLast && styles.recentRowBorder,
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.recentIconWrap,
-                        isOutflow ? styles.recentIconOutflow : styles.recentIconInflow,
-                      ]}
-                    >
-                      <Icon
-                        size={18}
-                        color={isOutflow ? theme.colors.error : '#2e7d32'}
-                      />
-                    </View>
-
-                    <View style={styles.recentInfo}>
-                      <Text style={styles.recentLabel}>
-                        {getCategoryLabel(item.type, item.category)}
-                      </Text>
-                      <Text style={styles.recentMeta}>
-                        {TYPE_LABELS[item.type]}
-                        {item.description ? ` • ${item.description}` : ''}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.recentAmount,
-                          !isOutflow && styles.recentAmountPositive,
-                        ]}
-                      >
-                        {isOutflow ? '-' : '+'}{item.amount.toLocaleString('pt-AO')} Kz
-                      </Text>
-                    </View>
-
-                    {/* Botões de Ação Inline (Editar e Eliminar) */}
-                    <View style={styles.inlineActionRow}>
-                      <Pressable
-                        style={({ pressed }) => [
-                          styles.actionIconBtn,
-                          pressed && styles.btnPressed,
-                        ]}
-                        onPress={() => handleEditExpense(item)}
-                        hitSlop={8}
-                      >
-                        <Pencil size={16} color={theme.colors.primary} />
-                      </Pressable>
-
-                      <Pressable
-                        style={({ pressed }) => [
-                          styles.actionIconBtn,
-                          styles.deleteIconBtn,
-                          pressed && styles.btnPressed,
-                        ]}
-                        onPress={() => handleDeleteExpense(item)}
-                        hitSlop={8}
-                      >
-                        <Trash2 size={16} color={theme.colors.error} />
-                      </Pressable>
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
+            groups.map((g) => (
+              <View key={g.day} style={{ gap: 6 }}>
+                <Text style={styles.dayHeader}>{g.label}</Text>
+                <View style={styles.recentListCard}>
+                  {g.sales > 0 && renderInflow(`${g.day}-s`, 'Vendas recebidas', g.sales, g.debts > 0 || g.items.length > 0)}
+                  {g.debts > 0 && renderInflow(`${g.day}-d`, 'Pagamentos de caderneta', g.debts, g.items.length > 0)}
+                  {g.items.map((item, index) => renderExpenseRow(item, index === g.items.length - 1))}
+                </View>
+              </View>
+            ))
           )}
         </View>
       </ScrollView>
@@ -370,6 +519,20 @@ export default function Gastos() {
         <Plus size={22} color={theme.colors.onPrimary} />
         <Text style={styles.ctaButtonText}>Registar no Caixa</Text>
       </Pressable>
+
+      {undoItem && (
+        <UndoToast
+          key={undoItem.id}
+          visible
+          message="Movimento apagado"
+          onUndo={undoDeletion}
+          onExpire={async () => {
+            await commitDelete();
+            load();
+          }}
+          style={{ bottom: Math.max(insets.bottom, 20) + 76 }}
+        />
+      )}
 
       {/* Alerta Customizado AppAlertModal */}
       <AppAlertModal
@@ -491,6 +654,19 @@ const styles = StyleSheet.create({
   section: {
     gap: 12,
   },
+  filterRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
+  filterChip: {
+    backgroundColor: theme.colors.surfaceContainerLow,
+    borderRadius: theme.rounded.full,
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderWidth: 1,
+    borderColor: theme.colors.outlineVariant,
+  },
+  filterChipActive: { backgroundColor: theme.colors.primary, borderColor: theme.colors.primary },
+  filterChipText: { color: theme.colors.onSurfaceVariant, fontSize: 13, fontWeight: '600' },
+  filterChipTextActive: { color: theme.colors.onPrimary },
+  dayHeader: { fontSize: 13, fontWeight: '700', color: theme.colors.onSurfaceVariant, marginTop: 4 },
   sectionHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -665,6 +841,29 @@ const styles = StyleSheet.create({
     marginTop: 2,
     color: theme.colors.error,
   },
+  rowAmount: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: theme.colors.error,
+  },
+  swipeDel: {
+    width: 90,
+    backgroundColor: theme.colors.error,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  swipeDelText: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  sendBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#25D366',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 14,
+  },
+  sendBtnText: { color: '#fff', fontSize: 12, fontWeight: '800' },
   recentAmountPositive: {
     color: '#2e7d32',
   },

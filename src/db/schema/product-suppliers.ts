@@ -1,6 +1,6 @@
 // db/schema/product-suppliers.ts
 import { sql } from 'drizzle-orm';
-import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { customers } from './customers';
 import { products } from './products';
 
@@ -12,4 +12,7 @@ export const productSuppliers = sqliteTable('product_suppliers', {
   supplierId: text('supplier_id').notNull().references(() => customers.id),
 
   createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
-});
+}, (t) => [
+  index('idx_ps_product').on(t.productId),
+  index('idx_ps_supplier').on(t.supplierId),
+]);
